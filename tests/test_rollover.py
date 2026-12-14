@@ -394,6 +394,25 @@ def test_invalid_configuration_exits_with_1(
     assert captured.out == ""
 
 
+def test_unreadable_configuration_file_exits_with_1(
+    unreadable_config_file: tuple[pathlib.Path, str],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    path, message = unreadable_config_file
+
+    def unexpected(*args: object, **kwargs: object) -> typing.NoReturn:
+        raise AssertionError("the device must not be asked")
+
+    monkeypatch.setattr(rollover, "run", unexpected)
+
+    assert rollover.main(["-c", str(path)]) == 1
+
+    captured = capsys.readouterr()
+    assert captured.err == f"[-] invalid configuration: {message}\n"
+    assert captured.out == ""
+
+
 def test_other_sections_of_the_configuration_are_not_needed(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
