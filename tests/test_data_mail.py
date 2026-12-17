@@ -4,6 +4,7 @@ over a fake SMTP server, and the run when a part of it cannot be made
 """
 
 import collections.abc
+import dataclasses
 import datetime
 import email.message
 import logging
@@ -91,7 +92,15 @@ def test_data_mail_has_the_statistics_in_the_text_and_the_csv_files_attached(
     collector.send_data_mail(loaded_config, loaded_config.data_path, TODAY)
 
     text, attachments = sent(smtp)
-    assert text.startswith("your stored data\n\nWater consumption in liters, run on 2026-11-23\n")
+    # the summary of the week replaces the former lines "your stored data" and the header
+    assert text.startswith(
+        "Week 47/2026 (2026-11-16 .. 2026-11-22): 1100 l, 157 l per day\n"
+        "  +214 % against week 47/2025 (50 l per day)\n\n"
+        "Run on 2026-11-23, all figures in liters.\n\n"
+        "Last week: week 47/2026, 2026-11-16 .. 2026-11-22\n"
+    )
+    (message,) = smtp.messages()
+    assert message["Subject"] == "[data collector] - gruenbeck - week 47/2026: 1100 l"
     lines = text.splitlines()
     assert "Last week: week 47/2026, 2026-11-16 .. 2026-11-22" in lines
     assert "  Fri 2026-11-20      300" in lines
@@ -110,8 +119,9 @@ def test_composing_the_data_mail_sends_and_writes_nothing(
     data_mail = collector.compose_data_mail(loaded_config, loaded_config.data_path, TODAY)
 
     assert data_mail.files == (path,)
+    assert data_mail.subject == "[data collector] - gruenbeck - week 47/2026: 1100 l"
     assert data_mail.text.startswith(
-        "your stored data\n\nWater consumption in liters, run on 2026-11-23\n"
+        "Week 47/2026 (2026-11-16 .. 2026-11-22): 1100 l, 157 l per day\n"
     )
     assert data_mail.html is not None
     assert data_mail.html.startswith("<!DOCTYPE html>")
@@ -268,7 +278,7 @@ def test_unexpected_error_of_the_statistics_gives_the_note_too(
 ) -> None:
     write_year(loaded_config, 2026, week_rows(100))
 
-    def fail(report_: report.Report) -> str:
+    def fail(*arguments: object) -> str:
         raise RuntimeError("boom")
 
     monkeypatch.setattr(report_text, "format_text", fail)
@@ -277,6 +287,9 @@ def test_unexpected_error_of_the_statistics_gives_the_note_too(
 
     text, attachments = sent(smtp)
     assert text == f"your stored data\n\n{STATISTICS_FAILED}boom\nDetails are in the log file.\n"
+    # no statistics, no week: the subject is the one of the configuration
+    (message,) = smtp.messages()
+    assert message["Subject"] == "[data collector] - gruenbeck"
     assert attachments == [f"{loaded_config.data_file.prefix}_2026.csv"]
     (record,) = warnings()
     assert record.exc_info is not None
@@ -331,7 +344,7 @@ def test_run_calculates_the_statistics_for_the_day_of_the_run(
     assert cli.main(str(loaded_config.file)) == 0
 
     text, _ = sent(smtp)
-    assert "Water consumption in liters, run on 2026-11-26\n" in text
+    assert "Run on 2026-11-26, all figures in liters.\n" in text
     assert "Last week: week 47/2026, 2026-11-16 .. 2026-11-22" in text.splitlines()
 
 
@@ -366,7 +379,7 @@ def test_run_past_midnight_calculates_the_statistics_for_the_day_of_the_stored_v
     # the time of the run is taken once, so the statistics cannot get another day
     assert len(calls) == 1
     text, attachments = sent(smtp)
-    assert "Water consumption in liters, run on 2026-11-23\n" in text
+    assert "Run on 2026-11-23, all figures in liters.\n" in text
     assert "2026-11-24" not in text
     # the values are stored under the day before Monday, the last one is the Sunday
     stored = storage.read_data_file(
@@ -403,7 +416,7 @@ def test_data_mail_is_text_and_html_without_images_and_the_csv_files(
     ]
     text, document = (part.get_content() for part in alternative.iter_parts())
     # the text as before; the HTML has the same tables
-    assert text.startswith("your stored data\n\nWater consumption in liters, run on 2026-11-23\n")
+    assert text.startswith("Week 47/2026 (2026-11-16 .. 2026-11-22): 1100 l, 157 l per day\n")
     assert "2026  11-16..11-22     1100     157     90 11-21    300 11-20" in text.splitlines()
     assert document.startswith("<!DOCTYPE html>")
     assert re.findall(r"<td [^>]*>1100</td>", document)
@@ -523,7 +536,7 @@ def test_failed_html_leaves_the_mail_with_the_text(
     assert message.get_content_type() == "multipart/mixed"
     first, attachment = message.iter_parts()
     assert first.get_content_type() == "text/plain"
-    assert first.get_content().startswith("your stored data\n\nWater consumption in liters")
+    assert first.get_content().startswith("Week 47/2026 (2026-11-16 .. 2026-11-22): 1100 l")
     assert attachment.get_filename() == f"{loaded_config.data_file.prefix}_2026.csv"
     (record,) = warnings()
     assert record.getMessage() == "HTML part of the data mail failed: no html"
@@ -578,3 +591,56 @@ def test_failed_statistics_and_failed_note_leave_the_note_in_the_text(
         "statistics for the data mail failed: boom",
         "HTML part of the data mail failed: boom",
     ]
+
+
+# --- the subject of the data mail (P017-S4) ---------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("subject", "suffix", "expected"),
+    [
+        (
+            "[data collector] - gruenbeck",
+            "week 47/2026: 707 l",
+            "[data collector] - gruenbeck - week 47/2026: 707 l",
+        ),
+        ("", "week 47/2026: 707 l", "week 47/2026: 707 l"),
+        ("  ", "week 47/2026: 707 l", "week 47/2026: 707 l"),
+        ("[data collector] - gruenbeck", None, "[data collector] - gruenbeck"),
+        ("", None, ""),
+    ],
+    ids=["both", "empty-subject", "blank-subject", "no-statistics", "nothing"],
+)
+def test_subject_is_the_configured_one_and_the_week(
+    subject: str, suffix: str | None, expected: str
+) -> None:
+    assert collector.data_mail_subject(subject, suffix) == expected
+
+
+def test_empty_subject_of_the_configuration_leaves_only_the_week(
+    smtp: "FakeSMTP", loaded_config: config.Configuration
+) -> None:
+    write_year(loaded_config, 2026, week_rows(100, 200, 150, 120, 300, 90, 140))
+    without_subject = dataclasses.replace(
+        loaded_config, mail=dataclasses.replace(loaded_config.mail, subject="")
+    )
+
+    collector.send_data_mail(without_subject, without_subject.data_path, TODAY)
+
+    (message,) = smtp.messages()
+    assert message["Subject"] == "week 47/2026: 1100 l"
+
+
+def test_failed_statistics_leave_the_subject_of_the_configuration(
+    monkeypatch: pytest.MonkeyPatch, loaded_config: config.Configuration
+) -> None:
+    def fail(*arguments: object) -> typing.NoReturn:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(report, "build_report", fail)
+    storage.check_data_folder(loaded_config.data_path)
+
+    data_mail = collector.compose_data_mail(loaded_config, loaded_config.data_path, TODAY)
+
+    assert data_mail.subject == "[data collector] - gruenbeck"
+    assert data_mail.text.startswith("your stored data\n\n")

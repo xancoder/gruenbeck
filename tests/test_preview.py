@@ -18,6 +18,8 @@ if typing.TYPE_CHECKING:
 
 TODAY = "2026-11-23"
 SUBJECT = "[data collector] - gruenbeck"
+# the subject of the data mail of the day: the week 47 of the files of `stored`
+WEEK_SUBJECT = f"{SUBJECT} - week 47/2026: 1100 l"
 
 
 def week(first: str, *values: int | str) -> dict[str, int | str]:
@@ -143,12 +145,13 @@ def test_nothing_is_written_and_no_mail_is_sent_by_default(
     assert no_device == []
     out = capsys.readouterr().out.splitlines()
     assert out[0] == f"[*] data mail for the run on {TODAY} from {stored.data_path}"
-    assert out[1].startswith("[*] text: ")
-    assert out[2].startswith("[*] html: ")
-    assert "characters" in out[2]
+    assert out[1] == f"[*] subject: {WEEK_SUBJECT}"
+    assert out[2].startswith("[*] text: ")
+    assert out[3].startswith("[*] html: ")
+    assert "characters" in out[3]
     prefix = stored.data_file.prefix
-    assert out[3] == f"[*] attachments: {prefix}_2025.csv, {prefix}_2026.csv"
-    assert len(out) == 4
+    assert out[4] == f"[*] attachments: {prefix}_2025.csv, {prefix}_2026.csv"
+    assert len(out) == 5
 
 
 def test_send_to_sends_the_mail_to_that_address_only(
@@ -173,14 +176,15 @@ def test_send_to_sends_the_mail_to_that_address_only(
     (message,) = smtp.messages()
     assert message["To"] == "me@example.org"
     assert message["From"] == "sender@example.com"
-    assert message["Subject"] == f"[preview] {SUBJECT}"
+    # the subject of the data mail, with the prefix
+    assert message["Subject"] == f"[preview] {WEEK_SUBJECT}"
     assert [part.get_filename() for part in message.iter_attachments()] == [
         f"{prefix}_2025.csv",
         f"{prefix}_2026.csv",
     ]
     assert "Last week: week 47/2026, 2026-11-16 .. 2026-11-22" in text_of(message)
     assert "<table" in html_of(message)
-    assert f"[*] sent to me@example.org: [preview] {SUBJECT}" in capsys.readouterr().out
+    assert f"[*] sent to me@example.org: [preview] {WEEK_SUBJECT}" in capsys.readouterr().out
 
 
 def test_send_to_sends_what_the_data_mail_contains(
@@ -193,7 +197,9 @@ def test_send_to_sends_what_the_data_mail_contains(
     assert text_of(preview_mail) == text_of(data_mail)
     assert html_of(preview_mail) == html_of(data_mail)
     assert data_mail["To"] == "receiver@example.com"
-    assert data_mail["Subject"] == SUBJECT
+    # the same subject, the preview only has the prefix
+    assert data_mail["Subject"] == WEEK_SUBJECT
+    assert preview_mail["Subject"] == f"[preview] {WEEK_SUBJECT}"
 
 
 def test_today_moves_the_week(tmp_path: pathlib.Path, stored: config.Configuration) -> None:
@@ -202,9 +208,9 @@ def test_today_moves_the_week(tmp_path: pathlib.Path, stored: config.Configurati
 
     monday = (tmp_path / "monday" / "data-mail.txt").read_text(encoding="utf-8").splitlines()
     following = (tmp_path / "next" / "data-mail.txt").read_text(encoding="utf-8").splitlines()
-    assert "Water consumption in liters, run on 2026-11-23" in monday
+    assert "Run on 2026-11-23, all figures in liters." in monday
     assert "Last week: week 47/2026, 2026-11-16 .. 2026-11-22" in monday
-    assert "Water consumption in liters, run on 2026-11-30" in following
+    assert "Run on 2026-11-30, all figures in liters." in following
     assert "Last week: week 48/2026, 2026-11-23 .. 2026-11-29" in following
     assert "  Fri 2026-11-27      310" in following
 
@@ -217,7 +223,7 @@ def test_default_day_is_today(
     assert run(stored, "--output-dir", str(tmp_path), today=None) == 0
 
     text = (tmp_path / "data-mail.txt").read_text(encoding="utf-8")
-    assert "Water consumption in liters, run on 2026-11-30\n" in text
+    assert "Run on 2026-11-30, all figures in liters.\n" in text
 
 
 def test_output_dir_is_created(tmp_path: pathlib.Path, stored: config.Configuration) -> None:
@@ -272,7 +278,12 @@ def test_folder_without_csv_files_says_so(
     assert run(loaded_config, "--output-dir", str(tmp_path / "preview")) == 0
 
     text = (tmp_path / "preview" / "data-mail.txt").read_text(encoding="utf-8")
-    assert text.startswith("your stored data\n\nNo data files found to attach.\n")
+    assert text.startswith(
+        "Week 47/2026 (2026-11-16 .. 2026-11-22): no values\n"
+        "  incomplete: 7 days without data\n\n"
+        "Run on 2026-11-23, all figures in liters.\n\n"
+        "No data files found to attach.\n"
+    )
 
 
 # --- errors: a message on stderr and exit code 1 -----------------------------------------

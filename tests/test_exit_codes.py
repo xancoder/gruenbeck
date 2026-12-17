@@ -445,7 +445,7 @@ def test_unexpected_error_of_the_data_mail_is_logged_with_traceback_without_erro
     traceback_text = log.split(first, 1)[1]
     assert traceback_text.startswith("Traceback (most recent call last):\n")
     assert 'in boom\n    raise RuntimeError("boom")\nRuntimeError: boom\n' in traceback_text
-    assert subjects == ["[data collector] - gruenbeck"]
+    assert subjects == ["[data collector] - gruenbeck - week 47/2026: 7 l"]
 
 
 def test_expected_error_of_the_data_mail_is_logged_without_traceback(

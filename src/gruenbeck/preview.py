@@ -106,6 +106,7 @@ def describe(
     files = ", ".join(path.name for path in data_mail.files) or "none"
     return [
         f"[*] data mail for the run on {today} from {data_path}",
+        f"[*] subject: {data_mail.subject}",
         f"[*] text: {len(data_mail.text.splitlines())} lines",
         f"[*] html: {html}",
         f"[*] attachments: {files}",
@@ -142,13 +143,10 @@ def send_preview(
     :raises gruenbeck.mail.MailError: the mail cannot be built or sent
     """
     # the sender and the server stay the ones of the configuration
-    preview = dataclasses.replace(
-        settings, recipients=(address,), subject=SUBJECT_PREFIX + settings.subject
-    )
-    gruenbeck.mail.send_mail(
-        preview, preview.subject, data_mail.text, data_mail.files, html=data_mail.html
-    )
-    return preview.subject
+    preview = dataclasses.replace(settings, recipients=(address,))
+    subject = SUBJECT_PREFIX + data_mail.subject
+    gruenbeck.mail.send_mail(preview, subject, data_mail.text, data_mail.files, html=data_mail.html)
+    return subject
 
 
 def main(argv: list[str] | None = None) -> int:

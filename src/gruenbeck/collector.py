@@ -20,6 +20,7 @@ from gruenbeck import (
     mail,
     report,
     report_html,
+    report_sections,
     report_text,
     storage,
 )
@@ -27,6 +28,7 @@ from gruenbeck import (
 logger = logging.getLogger(__name__)
 
 ONE_DAY = datetime.timedelta(days=1)
+# the text of a data mail whose statistics could not be calculated (it has the files and a note)
 DATA_MAIL_TEXT = "your stored data"
 NO_DATA_FILES_TEXT = "No data files found to attach."
 STATISTICS_FAILED_TEXT = (
@@ -204,6 +206,8 @@ def check_stored_overlap(
 class DataMail:
     """the data mail as it goes out, before it is sent"""
 
+    subject: str
+    """mail.subject with the week and its total (see data_mail_subject())"""
     text: str
     html: str | None
     """the HTML document, None if it could not be made (the mail has the text only)"""
@@ -225,8 +229,19 @@ def compose_data_mail(
     files = storage.list_csv_files(data_path)
     notes = [] if files else [NO_DATA_FILES_TEXT]
     statistics = get_statistics(config, data_path, today, notes)
-    text = "\n\n".join([DATA_MAIL_TEXT, *notes, statistics.text])
-    return DataMail(text, statistics.html, tuple(files))
+    subject = data_mail_subject(config.mail.subject, statistics.subject_suffix)
+    return DataMail(subject, statistics.text, statistics.html, tuple(files))
+
+
+def data_mail_subject(subject: str, suffix: str | None) -> str:
+    """
+    the subject of the data mail: mail.subject, a hyphen and the week with its total
+    (`<subject> - week 47/2026: 707 l`); only the week if mail.subject is empty, only
+    mail.subject if the statistics are not available (suffix is None)
+    """
+    if suffix is None:
+        return subject
+    return f"{subject} - {suffix}" if subject.strip() else suffix
 
 
 def send_data_mail(
@@ -243,7 +258,7 @@ def send_data_mail(
         data_mail = compose_data_mail(config, data_path, today)
         mail.send_mail(
             config.mail,
-            config.mail.subject,
+            data_mail.subject,
             data_mail.text,
             data_mail.files,
             html=data_mail.html,
@@ -259,10 +274,18 @@ def send_data_mail(
 
 @dataclasses.dataclass(frozen=True)
 class Statistics:
-    """the statistics for the data mail: the text, and the HTML document (None if not made)"""
+    """
+    the statistics for the data mail
+
+    :param text: the body of the mail: the summary, the notes and the tables; without
+        statistics the note about it
+    :param html: the HTML document, None if it could not be made
+    :param subject_suffix: the week for the subject, None without statistics
+    """
 
     text: str
     html: str | None
+    subject_suffix: str | None
 
 
 def get_statistics(
@@ -281,16 +304,21 @@ def get_statistics(
       their place in the text and in the HTML
     - the HTML cannot be made: the mail has the text only
 
-    :param notes: texts for the top of the HTML (the text gets them from the caller)
+    :param notes: texts for the top of the mail, below the summary
     """
     try:
         stats = report.build_report(data_path, config.data_file, today)
-        text = report_text.format_text(stats)
+        text = report_text.format_text(stats, notes)
+        suffix = report_sections.subject_suffix(stats)
     except Exception as error:
         logger.warning("statistics for the data mail failed: %s", error, exc_info=True)
         note = STATISTICS_FAILED_TEXT.format(error=error)
-        return Statistics(note, _make_html(lambda: report_html.format_failure_html(note, notes)))
-    return Statistics(text, _make_html(lambda: report_html.format_html(stats, notes)))
+        return Statistics(
+            "\n\n".join([DATA_MAIL_TEXT, *notes, note]),
+            _make_html(lambda: report_html.format_failure_html(note, notes)),
+            None,
+        )
+    return Statistics(text, _make_html(lambda: report_html.format_html(stats, notes)), suffix)
 
 
 def _make_html(build: Callable[[], str]) -> str | None:

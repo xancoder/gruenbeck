@@ -52,7 +52,10 @@ def test_text_with_complete_data() -> None:
     assert (
         text_of(full_data())
         == """\
-Water consumption in liters, run on 2026-11-23
+Week 47/2026 (2026-11-16 .. 2026-11-22): 1100 l, 157 l per day
+  +686 % against week 47/2025 (20 l per day)
+
+Run on 2026-11-23, all figures in liters.
 
 Last week: week 47/2026, 2026-11-16 .. 2026-11-22
 
@@ -324,4 +327,74 @@ def test_text_is_ascii_with_short_lines_and_aligned_columns(stored: Stored) -> N
     )
     assert all(
         len(line) == len(report_text.TABLE_RULE) for line in lines if line.startswith("----")
+    )
+
+
+# --- the summary at the top (P017-S4) ---------------------------------------------------------
+
+
+def test_summary_is_the_top_of_the_text_then_the_notes_then_the_tables() -> None:
+    stats = report.compute_report(full_data(), MONDAY)
+
+    text = report_text.format_text(stats, ["No data files found to attach."])
+
+    assert text.startswith(
+        "Week 47/2026 (2026-11-16 .. 2026-11-22): 1100 l, 157 l per day\n"
+        "  +686 % against week 47/2025 (20 l per day)\n"
+        "\n"
+        "Run on 2026-11-23, all figures in liters.\n"
+        "\n"
+        "No data files found to attach.\n"
+        "\n"
+        "Last week: week 47/2026, 2026-11-16 .. 2026-11-22\n"
+    )
+
+
+def test_summary_with_several_earlier_years_has_both_comparisons() -> None:
+    stored = {
+        **fill(D(2024, 1, 1), D(2025, 12, 31), 100),
+        **stored_days(WEEK_START, *[80] * 7),
+    }
+
+    text = text_of(stored)
+
+    assert text.startswith(
+        "Week 47/2026 (2026-11-16 .. 2026-11-22): 560 l, 80 l per day\n"
+        "  -20 % against week 47/2025 (100 l per day)\n"
+        "  -20 % against the average of 2 earlier years (100 l per day)\n"
+        "\n"
+        "Run on 2026-11-23, all figures in liters.\n"
+    )
+
+
+def test_summary_without_an_earlier_year_has_no_comparison_line() -> None:
+    text = text_of(stored_days(WEEK_START, *[80] * 7))
+
+    assert text.startswith(
+        "Week 47/2026 (2026-11-16 .. 2026-11-22): 560 l, 80 l per day\n"
+        "\n"
+        "Run on 2026-11-23, all figures in liters.\n"
+    )
+
+
+def test_summary_says_that_the_week_is_incomplete_and_has_interpolated_days() -> None:
+    # Wednesday is interpolated, Saturday and Sunday are missing
+    text = text_of(stored_days(WEEK_START, 100, 200, "-", 400, 100))
+
+    assert text.startswith(
+        "Week 47/2026 (2026-11-16 .. 2026-11-22): 1100 l, 220 l per day\n"
+        "  incomplete: 2 days missing; 1 day interpolated\n"
+        "\n"
+        "Run on 2026-11-23, all figures in liters.\n"
+    )
+
+
+def test_summary_of_a_week_without_a_value() -> None:
+    text = text_of({D(2026, 11, 1): 10})
+
+    assert text.startswith(
+        "Week 47/2026 (2026-11-16 .. 2026-11-22): no values\n"
+        "  incomplete: 7 days missing\n"
+        "\n"
+        "Run on 2026-11-23, all figures in liters.\n"
     )

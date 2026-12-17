@@ -87,6 +87,69 @@ def test_mean_liters_rounds_half_up_like_exact_fractions(days: int, data: st.Dat
     )
 
 
+# --- report_sections.deviation_percent: the percent of the summary -------------------
+
+
+def period_of(values: list[int | None]) -> report.Period:
+    """a period with one day per value (None: no value); only what the deviation reads"""
+    start = datetime.date(2026, 1, 1)
+    days = tuple(
+        report.Day(
+            start + datetime.timedelta(days=offset),
+            report.DayStatus.MEASURED if value is not None else report.DayStatus.MISSING,
+            value,
+        )
+        for offset, value in enumerate(values)
+    )
+    valued = [value for value in values if value is not None]
+    return report.Period(
+        year=2026,
+        start=start,
+        end=start + datetime.timedelta(days=len(values) - 1),
+        days=days,
+        total=sum(valued) if valued else None,
+        mean=sum(valued) / len(valued) if valued else None,
+        minimum=None,
+        maximum=None,
+        measured=len(valued),
+        interpolated=0,
+        missing=len(values) - len(valued),
+        no_data=0,
+    )
+
+
+PERIOD_VALUES = st.lists(st.none() | st.integers(0, 10**6), min_size=1, max_size=40)
+
+
+@hypothesis.given(PERIOD_VALUES, st.lists(PERIOD_VALUES, min_size=1, max_size=5))
+def test_deviation_rounds_half_up_like_exact_fractions(
+    now: list[int | None], before: list[list[int | None]]
+) -> None:
+    current = period_of(now)
+    earlier = [period_of(values) for values in before]
+
+    percent = report_sections.deviation_percent(current, earlier)
+
+    now_values = [value for value in now if value is not None]
+    earlier_values = [value for values in before for value in values if value is not None]
+    if not now_values or not earlier_values or sum(earlier_values) == 0:
+        assert percent is None
+        return
+    ratio = fractions.Fraction(sum(now_values), len(now_values)) / fractions.Fraction(
+        sum(earlier_values), len(earlier_values)
+    )
+    assert percent == math.floor(100 * (ratio - 1) + fractions.Fraction(1, 2))
+
+
+@hypothesis.given(PERIOD_VALUES)
+def test_a_period_does_not_deviate_from_itself(values: list[int | None]) -> None:
+    period = period_of(values)
+
+    percent = report_sections.deviation_percent(period, [period])
+
+    assert percent in (None, 0)
+
+
 # --- report._interpolate: the short gaps between measured days ----------------------
 
 

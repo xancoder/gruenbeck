@@ -8,7 +8,7 @@ import typing
 
 import pytest
 
-from gruenbeck import report, report_html, report_text
+from gruenbeck import report, report_html, report_sections, report_text
 
 D = datetime.date
 Stored = dict[datetime.date, int | str]
@@ -251,7 +251,9 @@ def test_html_has_the_rows_and_the_notes_of_the_text(stored: Stored) -> None:
     ]
     assert html_rows == text_rows
     assert len(html_rows) >= 4
-    notes = [line.strip() for line in text.splitlines() if line.strip().startswith("incomplete:")]
+    # the notes of the tables (the summary has its own note, see the tests of the summary)
+    tables = text.partition("\nLast week:")[2]
+    notes = [line.strip() for line in tables.splitlines() if line.strip().startswith("incomplete:")]
     html_notes = [row[0] for row in page.rows_of(1) if row[0].startswith("incomplete:")]
     assert html_notes == notes
     # the notes about the earlier years that are left out (the text wraps them)
@@ -413,3 +415,66 @@ def test_cells_of_the_tables_have_no_markup_of_their_own() -> None:
     # all texts come from numbers and dates: no value can bring its own markup
     cells = [cell for table in Page(document).tables for row in table for cell in row]
     assert not [cell for cell in cells if "<" in cell or ">" in cell or "&" in cell]
+
+
+# --- the summary at the top (P017-S4) ---------------------------------------------------------
+
+
+def test_summary_is_at_the_top_above_the_notes_and_the_tables() -> None:
+    document = report_html.format_html(stats_of(full_data()), ["No data files found to attach."])
+
+    page = Page(document)
+    assert page.problems == []
+    assert "Run on 2026-11-23, all figures in liters." in document
+    assert "-18 %" not in document
+    for text in (
+        "Week 47/2026 (",
+        ": 1100 l, 157 l per day</p>",
+        "+686 % against week 47/2025 (20 l per day)",
+        "No data files found to attach.",
+        "Last week: week 47/2026",
+    ):
+        assert text in document
+    order = [
+        document.index("Run on 2026-11-23"),
+        document.index("Week 47/2026 ("),
+        document.index("+686 %"),
+        document.index("No data files found to attach."),
+        document.index("Last week: week 47/2026"),
+    ]
+    assert order == sorted(order)
+
+
+def test_summary_has_the_same_lines_as_the_text() -> None:
+    stats = stats_of(
+        {**fill(D(2024, 1, 1), D(2025, 12, 31), 100), **fill(WEEK_START, D(2026, 11, 22), 80)}
+    )
+    summary = report_sections.summary(stats)
+
+    document = report_html.format_html(stats)
+
+    assert len(summary.comparisons) == 2
+    for line in summary.comparisons:
+        assert f">{line}</p>" in document
+    assert "against the average of 2 earlier years (100 l per day)" in document
+
+
+def test_summary_note_is_a_warning_and_the_dates_do_not_break() -> None:
+    document = report_html.format_html(stats_of(stored_days(WEEK_START, 100, 200, "-", 400, 100)))
+
+    assert (
+        '<p class="gb-warn" style="margin:4px 0;font-size:12px;color:#b45309;">'
+        "incomplete: 2 days missing; 1 day interpolated</p>"
+    ) in document
+    assert (
+        'Week 47/2026 (<span style="white-space:nowrap;">2026-11-16</span> .. '
+        '<span style="white-space:nowrap;">2026-11-22</span>): 1100 l, 220 l per day'
+    ) in document
+
+
+def test_summary_without_comparison_and_note_is_one_line() -> None:
+    document = report_html.format_html(stats_of(fill(WEEK_START, D(2026, 11, 22), 80)))
+
+    assert "560 l, 80 l per day</p>" in document
+    assert "against" not in document.split("Last week")[0]
+    assert "gb-warn" not in document.split("Last week")[0].split("</style>")[1]

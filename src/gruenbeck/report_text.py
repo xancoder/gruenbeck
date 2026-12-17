@@ -22,17 +22,20 @@ TABLE_RULE = TABLE_ROW.format(
 NOTE_INDENT = " " * 6
 
 
-def format_text(stats: Report) -> str:
+def format_text(stats: Report, notes: collections.abc.Sequence[str] = ()) -> str:
     """
     the statistics as plain text for the data mail (ASCII, at most 78 characters per line)
 
-    The last week with every day, then tables of the week, the current and the last month
-    and the year so far, each with the same period of the earlier years, and the earlier
-    years as a whole. A period with missing days or days without data is marked as
-    incomplete with their number; a total with interpolated days has a `*`.
+    The summary of the last week, the notes, then the last week with every day and tables of
+    the week, the current and the last month and the year so far, each with the same period
+    of the earlier years, and the earlier years as a whole. A period with missing days or
+    days without data is marked as incomplete with their number; a total with interpolated
+    days has a `*`.
+    :param notes: texts below the summary (e.g. that no data files are attached)
     """
     sections = report_sections.sections(stats)
-    parts = [f"Water consumption in liters, run on {stats.today.isoformat()}"]
+    parts = [_text_summary(report_sections.summary(stats))]
+    parts += [textwrap.fill(note, 78) for note in notes]
     parts += [_text_section(section) for section in sections]
     # only the legend of the interpolated days is longer than a line
     legend = [
@@ -40,6 +43,25 @@ def format_text(stats: Report) -> str:
     ]
     parts.append("\n".join(legend))
     return "\n\n".join(parts) + "\n"
+
+
+def _text_summary(summary: report_sections.Summary) -> str:
+    """the week at a glance; a date is never broken at its hyphens"""
+
+    def fill(text: str, indent: str) -> str:
+        return textwrap.fill(
+            text,
+            78,
+            initial_indent=indent,
+            subsequent_indent=indent + "  ",
+            break_on_hyphens=False,
+            break_long_words=False,
+        )
+
+    lines = [fill(summary.headline, "")]
+    lines += [fill(line, "  ") for line in (*summary.comparisons, summary.note) if line]
+    lines += ["", fill(summary.run, "")]
+    return "\n".join(lines)
 
 
 def _text_section(section: report_sections.Section) -> str:

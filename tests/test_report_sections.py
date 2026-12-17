@@ -176,3 +176,168 @@ def test_legend_explains_interpolated_days_only_if_a_shown_period_has_some() -> 
         " with a straight line (whole liters), not stored in the data files.",
         report_sections.LEGEND_BASIS,
     ]
+
+
+# --- the summary of the week and the deviation from the earlier years (P017-S4) ---------------
+
+
+def week_stored(year: int, *values: int | str) -> Stored:
+    """the values of the days of week 47 of the year, from its Monday on"""
+    start = D.fromisocalendar(year, 47, 1)
+    return {start + datetime.timedelta(days=offset): value for offset, value in enumerate(values)}
+
+
+def week_of(*years: Stored) -> report.Comparison:
+    """the comparison of the week of 2026-11-16 with the weeks of the other stored years"""
+    stored: Stored = {}
+    for year in years:
+        stored.update(year)
+    return report.compute_report(stored, D(2026, 11, 23)).week
+
+
+def summary_of(*years: Stored) -> report_sections.Summary:
+    stored: Stored = {}
+    for year in years:
+        stored.update(year)
+    return report_sections.summary(report.compute_report(stored, D(2026, 11, 23)))
+
+
+def test_deviation_is_the_percent_of_the_mean_per_day() -> None:
+    week = week_of(week_stored(2026, *[80] * 7), week_stored(2025, *[100] * 7))
+
+    assert report_sections.deviation_percent(week.current, week.previous) == -20
+    assert report_sections.deviation_percent(week.previous[0], [week.current]) == 25
+
+
+def test_deviation_is_rounded_half_up_and_exact() -> None:
+    # +2.5 %, -2.5 %: 41 and 39 l per day against 40 l per day
+    higher = week_of(week_stored(2026, *[41] * 7), week_stored(2025, *[40] * 7))
+    lower = week_of(week_stored(2026, *[39] * 7), week_stored(2025, *[40] * 7))
+    # +2.14 %: 286 l against 280 l
+    below_half = week_of(week_stored(2026, *[40] * 6, 46), week_stored(2025, *[40] * 7))
+
+    assert report_sections.deviation_percent(higher.current, higher.previous) == 3
+    # half up: -2.5 is -2, not -3
+    assert report_sections.deviation_percent(lower.current, lower.previous) == -2
+    assert report_sections.deviation_percent(below_half.current, below_half.previous) == 2
+
+
+def test_deviation_of_several_years_is_their_total_over_their_days_with_a_value() -> None:
+    # 2025: 7 days of 100 l, 2024: 4 days of 10 l (3 days missing): 740 l on 11 days, 67 l per
+    # day, not the 55 l of the average of the two means
+    week = week_of(
+        week_stored(2026, *[67] * 7),
+        week_stored(2025, *[100] * 7),
+        week_stored(2024, 10, 10, 10, 10),
+    )
+
+    assert len(week.previous) == 2
+    assert report_sections.deviation_percent(week.current, week.previous) == 0
+    assert report_sections.deviation_percent(week.current, week.previous[:1]) == -33
+
+
+def test_deviation_counts_the_interpolated_days_like_the_mean_does() -> None:
+    # 2025: 100, (interpolated 200), 300 and four more days of 100: 1000 l on 7 days
+    earlier = week_stored(2025, 100, "-", 300, 100, 100, 100, 100)
+    week = week_of(week_stored(2026, *[143] * 7), earlier)
+
+    assert week.previous[0].interpolated == 1
+    assert report_sections.period_mean(week.previous[0]) == 143
+    assert report_sections.deviation_percent(week.current, week.previous) == 0
+
+
+def test_no_deviation_without_a_mean_on_one_side_or_from_a_mean_of_0() -> None:
+    nothing = week_of(week_stored(2025, *[100] * 7))
+    zero = week_of(week_stored(2026, *[5] * 7), week_stored(2025, *[0] * 7))
+
+    assert nothing.current.total is None
+    assert report_sections.deviation_percent(nothing.current, nothing.previous) is None
+    assert report_sections.deviation_percent(zero.current, zero.previous) is None
+    assert report_sections.deviation_percent(zero.current, []) is None
+    # the other way round it is a plain -100 %
+    assert report_sections.deviation_percent(zero.previous[0], [zero.current]) == -100
+
+
+def test_summary_names_the_week_its_total_and_the_deviation_from_the_latest_year() -> None:
+    found = summary_of(
+        week_stored(2026, 100, 200, 150, 120, 300, 90, 140), week_stored(2025, *[50] * 7)
+    )
+
+    assert found.headline == "Week 47/2026 (2026-11-16 .. 2026-11-22): 1100 l, 157 l per day"
+    # one earlier year: no second line for the average
+    assert found.comparisons == ("+214 % against week 47/2025 (50 l per day)",)
+    assert found.note is None
+    assert found.run == "Run on 2026-11-23, all figures in liters."
+
+
+def test_summary_compares_with_the_latest_year_and_the_average_of_the_years_shown() -> None:
+    found = summary_of(
+        week_stored(2026, *[80] * 7),
+        week_stored(2025, *[100] * 7),
+        week_stored(2024, *[60] * 7),
+    )
+
+    assert found.comparisons == (
+        "-20 % against week 47/2025 (100 l per day)",
+        "0 % against the average of 2 earlier years (80 l per day)",
+    )
+
+
+def test_summary_without_an_earlier_year_has_no_comparison() -> None:
+    found = summary_of(week_stored(2026, *[80] * 7))
+
+    assert found.headline == "Week 47/2026 (2026-11-16 .. 2026-11-22): 560 l, 80 l per day"
+    assert found.comparisons == ()
+    assert found.note is None
+
+
+def test_summary_of_a_week_without_a_value_has_the_note_and_no_comparison() -> None:
+    found = summary_of(week_stored(2025, *[100] * 7), {D(2026, 11, 1): 10})
+
+    assert found.headline == "Week 47/2026 (2026-11-16 .. 2026-11-22): no values"
+    assert found.comparisons == ()
+    assert found.note == "incomplete: 7 days missing"
+
+
+def test_summary_says_if_the_week_is_incomplete_or_has_interpolated_days() -> None:
+    incomplete = summary_of(week_stored(2026, 100, 100, 100, 100))
+    interpolated = summary_of(week_stored(2026, 100, "-", 300, 100, 100, 100, 100))
+    both = summary_of(week_stored(2026, 100, "-", 300, 100, 100))
+
+    assert incomplete.note == "incomplete: 3 days missing"
+    assert interpolated.note == "1 day interpolated"
+    assert both.note == "incomplete: 2 days missing; 1 day interpolated"
+    assert incomplete.headline.endswith(": 400 l, 100 l per day")
+
+
+def test_summary_leaves_out_a_comparison_with_an_earlier_mean_of_0() -> None:
+    found = summary_of(week_stored(2026, *[80] * 7), week_stored(2025, *[0] * 7))
+
+    assert found.comparisons == ()
+
+
+def test_summary_shows_the_plus_sign_and_no_sign_for_0() -> None:
+    more = summary_of(week_stored(2026, *[105] * 7), week_stored(2025, *[100] * 7))
+    same = summary_of(week_stored(2026, *[100] * 7), week_stored(2025, *[100] * 7))
+
+    assert more.comparisons == ("+5 % against week 47/2025 (100 l per day)",)
+    assert same.comparisons == ("0 % against week 47/2025 (100 l per day)",)
+
+
+def test_subject_suffix_is_the_week_and_its_total() -> None:
+    found = report.compute_report(
+        week_stored(2026, 100, 200, 150, 120, 300, 90, 140), D(2026, 11, 23)
+    )
+    empty = report.compute_report({D(2026, 11, 1): 10}, D(2026, 11, 23))
+
+    assert report_sections.subject_suffix(found) == "week 47/2026: 1100 l"
+    assert report_sections.subject_suffix(empty) == "week 47/2026: no values"
+
+
+def test_week_over_the_new_year_is_named_by_its_iso_year_in_the_summary_and_the_subject() -> None:
+    stats = report.compute_report(fill(D(2025, 1, 1), D(2026, 1, 4)), D(2026, 1, 5))
+
+    assert report_sections.summary(stats).headline.startswith(
+        "Week 1/2026 (2025-12-29 .. 2026-01-04)"
+    )
+    assert report_sections.subject_suffix(stats) == "week 1/2026: 70 l"

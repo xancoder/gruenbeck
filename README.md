@@ -164,9 +164,23 @@ The rows of the second line are those of the whole yearly file, the third line c
 
 ### data mail
 
-Every run ends with the data mail to the `recipients`: the subject is `mail.subject`, every CSV file directly in the data folder is attached (as `text/csv`, byte for byte as on disk, so a mail program can offer a spreadsheet app to open it; with all yearly files the mail is also a weekly backup outside of the machine), and the mail holds the statistics of the stored consumption as text and as HTML. They are calculated after the yearly files have been written, so they include the values of the run. All figures are whole liters.
+Every run ends with the data mail to the `recipients`: the subject is `mail.subject` with the last week and its total appended (see below), every CSV file directly in the data folder is attached (as `text/csv`, byte for byte as on disk, so a mail program can offer a spreadsheet app to open it; with all yearly files the mail is also a weekly backup outside of the machine), and the mail holds the statistics of the stored consumption as text and as HTML. They are calculated after the yearly files have been written, so they include the values of the run. All figures are whole liters.
 
 The mail is `multipart/alternative` (text and HTML, the mail program shows the HTML) inside `multipart/mixed` with the CSV files. The **text** is plain ASCII with tables of a fixed column width (at most 78 characters per line). The **HTML** has the same tables, a table layout of at most 640 px with inline CSS that fits a phone. There is no configuration key for it: the data mail always has both parts.
+
+The **subject** names the last week, so the mail list is a log of the weeks: `[data collector] - gruenbeck - week 47/2026: 707 l` (`<mail.subject> - week <ISO week>/<ISO year>: <total> l`). If `mail.subject` is empty, the subject is only the part after the hyphen (`week 47/2026: 707 l`); a week without a value has `no values` instead of the total. If the statistics cannot be calculated, the subject is `mail.subject` alone (see "if a part cannot be made").
+
+The mail starts with a **summary of the last week**, then the notes (e.g. that there is no data file to attach) and the tables:
+
+```text
+Week 47/2026 (2026-11-16 .. 2026-11-22): 707 l, 101 l per day
+  -18 % against week 47/2025 (124 l per day)
+  -4 % against the average of 5 earlier years (106 l per day)
+
+Run on 2026-11-23, all figures in liters.
+```
+
+The percentages are the deviation of the mean per day from the same week (same ISO week number) of the latest earlier year that is shown, and from the average of all the earlier years that are shown (only if there are several); `-18 %` means 18 % less per day than before. The mean is the one of the tables (liters per day with a value, interpolated days included), the average of several years is their total liters over their total number of days with a value, and the percent is rounded half up to a whole number. A statement that cannot be made is left out: there is none without an earlier year to compare with, and none from an earlier mean of 0 l per day. A week without a value says `no values` instead of the figures. A week with missing days or days without data has a line `incomplete: 2 days missing`, a week with interpolated days adds `1 day interpolated`.
 
 The statistics cover, for the day of the run:
 
@@ -205,7 +219,7 @@ A day is **missing** if no value is stored for it (no row, or a value that is no
 
 The data is stored before the mail is made, so the mail goes out whatever happens to its parts; the exit code stays `0` and the log file gets a warning with the traceback:
 
-- the statistics cannot be calculated (e.g. a yearly file of an earlier year has no column of `fieldnames`): a note takes the place of the statistics in the text and in the HTML
+- the statistics cannot be calculated (e.g. a yearly file of an earlier year has no column of `fieldnames`): a note takes the place of the summary and the statistics in the text and in the HTML, and the subject is `mail.subject` alone
 - the HTML cannot be made: the mail has the text only
 
 #### preview of the data mail
@@ -221,8 +235,8 @@ The data is stored before the mail is made, so the mail goes out whatever happen
 |--------|---------|
 | `--config-file` / `-c` | configuration file (default: `$GRUENBECK_CONFIG` if set, else `./src/config.json`) |
 | `--today YYYY-MM-DD` | the day of the run for the statistics (default: today), e.g. to see the mail of the next Monday |
-| `--output-dir DIR` | write `data-mail.txt` and `data-mail.html` into `DIR` (created if missing); open the HTML in a browser. Without it nothing is written, the command only reports what it built (lines of text, size of the HTML, attachments) |
-| `--send-to ADDRESS` | send the mail like the data mail, with the CSV files, but to this address only and with the prefix `[preview] ` in the subject (sender and server from the `mail` section). Without it nothing is sent |
+| `--output-dir DIR` | write `data-mail.txt` and `data-mail.html` into `DIR` (created if missing); open the HTML in a browser. Without it nothing is written, the command only reports what it built (subject, lines of text, size of the HTML, attachments) |
+| `--send-to ADDRESS` | send the mail like the data mail, with the CSV files, but to this address only and with the prefix `[preview] ` before the subject of the data mail (`[preview] [data collector] - gruenbeck - week 47/2026: 707 l`; sender and server from the `mail` section). Without it nothing is sent |
 
 Warnings of the statistics go to stderr. An error in the configuration, the data folder, the output folder or the sending ends with a message on stderr and exit code `1`.
 

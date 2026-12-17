@@ -57,7 +57,8 @@ def format_html(stats: Report, notes: collections.abc.Sequence[str] = ()) -> str
     :param notes: texts for the top of the page (e.g. that no data files are attached)
     """
     sections = report_sections.sections(stats)
-    body = [_html_heading(f"in liters, run on {stats.today.isoformat()}")]
+    summary = report_sections.summary(stats)
+    body = [_html_heading(summary.run), _html_summary(summary)]
     body += [_html_paragraph(note) for note in notes]
     for section in sections:
         body.append(_html_section(section))
@@ -107,13 +108,32 @@ def _html_paragraph(text: str) -> str:
     return f'<p style="margin:8px 0;font-size:13px;">{escape(text).replace(chr(10), "<br>")}</p>'
 
 
+def _nowrap_dates(text: str) -> str:
+    """a date is not broken at its hyphens on a narrow screen (text already escaped)"""
+    return DATE.sub(lambda date: f'<span style="white-space:nowrap;">{date[0]}</span>', text)
+
+
+def _html_summary(summary: report_sections.Summary) -> str:
+    """the week at a glance: the headline, the comparisons, and what the figures lack"""
+    parts = [
+        '<p style="margin:12px 0 4px;font-size:16px;font-weight:600;line-height:1.3;">'
+        f"{_nowrap_dates(escape(summary.headline))}</p>"
+    ]
+    parts += [
+        f'<p style="margin:2px 0;font-size:13px;">{escape(line)}</p>'
+        for line in summary.comparisons
+    ]
+    if summary.note:
+        parts.append(
+            '<p class="gb-warn" style="margin:4px 0;font-size:12px;color:#b45309;">'
+            f"{escape(summary.note)}</p>"
+        )
+    return "".join(parts)
+
+
 def _html_section(section: report_sections.Section) -> str:
     heading = '<h2 style="margin:24px 0 8px;font-size:16px;line-height:1.3;">'
-    # a date is not broken at its hyphens on a narrow screen
-    title = DATE.sub(
-        lambda date: f'<span style="white-space:nowrap;">{date[0]}</span>', escape(section.title)
-    )
-    parts = [f"{heading}{title}</h2>"]
+    parts = [f"{heading}{_nowrap_dates(escape(section.title))}</h2>"]
     if section.daily is not None:
         parts.append(_html_days(section.daily))
     if section.periods:
