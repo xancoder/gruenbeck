@@ -130,6 +130,9 @@ class FakeSMTP:
     sendmail, quit) is reached and the first pair names it, the exception is raised
     and the pair is used up.
 
+    `refused` is what sendmail() returns for the recipients the server took no mail for
+    (address -> (code, answer)), as smtplib does if the server refuses some of them.
+
     send_message() is the one of smtplib: it takes the envelope from the headers and
     serializes the mail, so the recorded sendmail() call is what a server would get.
     """
@@ -137,6 +140,7 @@ class FakeSMTP:
     def __init__(self) -> None:
         self.connections: list[dict[str, typing.Any]] = []
         self.errors: list[tuple[str, BaseException]] = []
+        self.refused: dict[str, tuple[int, bytes]] = {}
 
     def step(self, name: str) -> None:
         if self.errors and self.errors[0][0] == name:
@@ -197,9 +201,10 @@ class FakeSMTP:
                 msg: bytes,
                 mail_options: collections.abc.Sequence[str] = (),
                 rcpt_options: collections.abc.Sequence[str] = (),
-            ) -> None:
+            ) -> dict[str, tuple[int, bytes]]:
                 fake.step("sendmail")
                 self.calls.append(("sendmail", from_addr, to_addrs, msg))
+                return dict(fake.refused)
 
             def quit(self) -> None:
                 fake.step("quit")

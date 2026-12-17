@@ -336,7 +336,7 @@ def attachments_of(
 ) -> list[tuple[str, str | None, typing.Any]]:
     """(content type, filename, content) of every attachment of a multipart/mixed mail"""
     return [
-        (part.get_content_type(), part.get_filename(), part.get_content())
+        (part.get_content_type(), part.get_filename(), part.get_payload(decode=True))
         for part in list(message.iter_parts())[1:]
     ]
 
@@ -370,8 +370,8 @@ def test_send_data_mail_sends_the_csv_files_of_the_data_folder(
     )
     assert html.get_content().startswith("<!DOCTYPE html>")
     assert attachments_of(message) == [
-        ("application/octet-stream", "gruenbeck_2025.csv", b"date,value\r\n2025-12-31,3\r\n"),
-        ("application/octet-stream", "gruenbeck_2026.csv", b"date,value\n2026-11-22,101\n"),
+        ("text/csv", "gruenbeck_2025.csv", b"date,value\r\n2025-12-31,3\r\n"),
+        ("text/csv", "gruenbeck_2026.csv", b"date,value\n2026-11-22,101\n"),
     ]
     assert logs() == [("INFO", "mail sent successfully")]
 

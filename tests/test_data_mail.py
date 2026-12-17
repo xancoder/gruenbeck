@@ -411,19 +411,41 @@ def test_data_mail_is_text_and_html_without_images_and_the_csv_files(
     assert "<svg" not in document
     assert "<img" not in document
     assert "http" not in document
-    assert [part.get_content_maintype() for part in message.walk()] == [
-        "multipart",
-        "multipart",
-        "text",
-        "text",
-        "application",
-        "application",
+    assert [part.get_content_type() for part in message.walk()] == [
+        "multipart/mixed",
+        "multipart/alternative",
+        "text/plain",
+        "text/html",
+        "text/csv",
+        "text/csv",
     ]
     assert [part.get_filename() for part in attachments] == [
         f"{prefix}_2025.csv",
         f"{prefix}_2026.csv",
     ]
     assert warnings() == []
+
+
+def test_data_mail_goes_out_when_the_server_refuses_a_recipient(
+    smtp: "FakeSMTP",
+    loaded_config: config.Configuration,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    write_year(loaded_config, 2026, week_rows(100, 200, 150, 120, 300, 90, 140))
+    smtp.refused = {"receiver@example.com": (550, b"5.1.1 unknown user")}
+    caplog.set_level(logging.WARNING, logger="gruenbeck.mail")
+
+    # the other recipients took the mail: no error, and it is not sent again
+    collector.send_data_mail(loaded_config, loaded_config.data_path, TODAY)
+
+    assert len(smtp.messages()) == 1
+    assert [(r.levelno, r.getMessage()) for r in caplog.records] == [
+        (
+            logging.WARNING,
+            "recipient receiver@example.com refused by the server (550 5.1.1 unknown user):"
+            " the mail went out to the others",
+        )
+    ]
 
 
 def test_failed_statistics_give_a_note_in_the_html_too(

@@ -80,8 +80,9 @@ def build_message(
     :param settings: mail section of the configuration
     :param subject: subject of the mail
     :param text: body of the mail
-    :param attachments: files to attach; a file that cannot be read is left out and named
-        at the end of the body (and of the HTML)
+    :param attachments: files to attach (text/csv for .csv, else application/octet-stream,
+        see attachment_type); a file that cannot be read is left out and named at the end of
+        the body (and of the HTML)
     :param html: the same mail as a complete HTML document (None for no HTML part)
     :raises MailError: a header is invalid (e.g. a line break in the subject)
     """
@@ -105,8 +106,21 @@ def build_message(
     if html is not None:
         message.add_alternative(add_notes_to_html(html, notes), subtype="html")
     for name, data in files:
-        message.add_attachment(data, maintype="application", subtype="octet-stream", filename=name)
+        maintype, subtype = attachment_type(name)
+        message.add_attachment(data, maintype=maintype, subtype=subtype, filename=name)
     return message
+
+
+def attachment_type(name: str) -> tuple[str, str]:
+    """
+    the media type of an attachment by its file name: text/csv for .csv, else octet-stream
+
+    The mail program offers a spreadsheet app for text/csv; the bytes are sent as they are
+    (base64), so the file arrives exactly as it is on disk.
+    """
+    if pathlib.PurePath(name).suffix.lower() == ".csv":
+        return "text", "csv"
+    return "application", "octet-stream"
 
 
 def add_notes_to_html(html: str, notes: Iterable[str]) -> str:
@@ -133,7 +147,10 @@ def send_mail(
     Temporary errors (connection lost, timeout) are retried settings.retries times, with
     settings.retry_delay seconds in between. A wrong login, a rejected sender or recipient
     and other errors fail at once. Once the server has accepted the mail, nothing is retried
-    and nothing fails: an error while ending the session is only logged (see _end_session).
+    and nothing fails: an error while ending the session is only logged (see _end_session),
+    and so is a recipient that the server refused while the others took the mail (a warning
+    for each of them, see _warn_about_refused_recipients). The same holds for the data mail
+    and the error mail.
 
     :param settings: mail section of the configuration
     :param subject: subject of the mail
@@ -161,7 +178,8 @@ def send_mail(
                 if security == "starttls":
                     server.starttls(context=context)
                 server.login(settings.sender_email, settings.sender_password)
-                server.send_message(message)
+                refused = server.send_message(message)
+                _warn_about_refused_recipients(refused)
                 _end_session(server)
                 return  # Success, exit the function
         except smtplib.SMTPAuthenticationError as error:
@@ -182,6 +200,23 @@ def send_mail(
                 f"Unexpected error while sending email: {type(error).__name__}: {error}",
                 unexpected=True,
             ) from error
+
+
+def _warn_about_refused_recipients(refused: dict[str, tuple[int, bytes]]) -> None:
+    """
+    a warning for every recipient the server refused although it took the mail
+
+    smtplib raises (SMTPRecipientsRefused) only if the server refuses all recipients; if it
+    refuses some, send_message() returns them: address -> (code, answer of the server). The
+    mail is out for the others, so this is no failure and nothing is sent again.
+    """
+    for address, (code, answer) in refused.items():
+        logger.warning(
+            "recipient %s refused by the server (%d %s): the mail went out to the others",
+            address,
+            code,
+            answer.decode("utf-8", errors="replace").strip(),
+        )
 
 
 def _end_session(server: smtplib.SMTP) -> None:

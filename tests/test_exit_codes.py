@@ -468,6 +468,31 @@ def test_expected_error_of_the_data_mail_is_logged_without_traceback(
     assert smtp.messages() == []
 
 
+def test_error_mail_with_a_refused_recipient_is_sent_and_warned_about(
+    collect: collections.abc.Callable[..., int],
+    monkeypatch: pytest.MonkeyPatch,
+    config_data: dict[str, typing.Any],
+    smtp: "FakeSMTP",
+    tmp_path: pathlib.Path,
+) -> None:
+    monkeypatch.setattr(mail, "send_mail", SEND_MAIL)
+    config_data["mail"]["recipients"] = ["one@example.com", "two@example.com"]
+    smtp.refused = {"two@example.com": (550, b"5.1.1 unknown user")}
+    del config_data["dataPath"]
+
+    assert collect() == 1
+
+    # the error mail is out for the other recipient: no failure of the error mail
+    assert len(smtp.messages()) == 1
+    log = (tmp_path / "errors.log").read_text()
+    assert (
+        " - WARNING - recipient two@example.com refused by the server (550 5.1.1 unknown user):"
+        " the mail went out to the others\n"
+    ) in log
+    assert "Error notification email sent" in log
+    assert "Failed to send error notification email" not in log
+
+
 def test_failed_error_mail_keeps_exit_code_1(
     collect: collections.abc.Callable[..., int],
     monkeypatch: pytest.MonkeyPatch,

@@ -72,7 +72,7 @@ The section `mail` configures the SMTP server used for the data mail and the err
 | `retries` | optional, how often a mail is sent again after a temporary error (whole number, 0 or greater, default `3`) |
 | `retryDelay` | optional, seconds to wait before every repeated attempt (number, 0 or greater, default `5`) |
 
-Temporary errors (connection lost, timeout, connection failed) are retried `retries` times, `retryDelay` seconds apart; permanent errors (wrong login, rejected sender or recipient) fail immediately.
+Temporary errors (connection lost, timeout, connection failed) are retried `retries` times, `retryDelay` seconds apart; permanent errors (wrong login, rejected sender, every recipient rejected) fail immediately. If the server refuses only some of the recipients and takes the mail for the others, the mail counts as sent and is not repeated: every refused address gets a warning in the log with the code and the answer of the server (for the data mail and for the error mail).
 
 ##### SMTP password as a systemd credential
 
@@ -164,7 +164,7 @@ The rows of the second line are those of the whole yearly file, the third line c
 
 ### data mail
 
-Every run ends with the data mail to the `recipients`: the subject is `mail.subject`, every CSV file directly in the data folder is attached, and the mail holds the statistics of the stored consumption as text and as HTML. They are calculated after the yearly files have been written, so they include the values of the run. All figures are whole liters.
+Every run ends with the data mail to the `recipients`: the subject is `mail.subject`, every CSV file directly in the data folder is attached (as `text/csv`, byte for byte as on disk, so a mail program can offer a spreadsheet app to open it; with all yearly files the mail is also a weekly backup outside of the machine), and the mail holds the statistics of the stored consumption as text and as HTML. They are calculated after the yearly files have been written, so they include the values of the run. All figures are whole liters.
 
 The mail is `multipart/alternative` (text and HTML, the mail program shows the HTML) inside `multipart/mixed` with the CSV files. The **text** is plain ASCII with tables of a fixed column width (at most 78 characters per line). The **HTML** has the same tables, a table layout of at most 640 px with inline CSS that fits a phone. There is no configuration key for it: the data mail always has both parts.
 
