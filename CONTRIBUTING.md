@@ -11,6 +11,7 @@ This file is about working on the project: layout, tests, checks, continuous int
 | path | content |
 |------|---------|
 | `src/gruenbeck/cli.py` | the commands `gruenbeck-collect` and `gruenbeck-analyse`: options, logging, error mail and exit code |
+| `src/gruenbeck/errors.py` | `GruenbeckError`, the common base class of the expected errors of a run; the subclasses live in the modules that raise them |
 | `src/gruenbeck/collector.py` | the run of the data collector: request the device, store the new values, compose and send the data mail |
 | `src/gruenbeck/config.py` | reading the configuration file |
 | `src/gruenbeck/device.py` | web server of the soft water system: request, meaning of the values |
@@ -23,6 +24,7 @@ This file is about working on the project: layout, tests, checks, continuous int
 | `src/gruenbeck/analysis.py` | monthly statistics (extra `analysis`) |
 | `src/gruenbeck/rollover.py` | the command `gruenbeck-log-rollover`: read-only diagnostic tool for the daily rollover of the device |
 | `src/gruenbeck/preview.py` | the command `gruenbeck-preview-mail`: read-only preview of the data mail without the device (files, or a mail to your own address) |
+| `src/gruenbeck/version.py` | version of the installed package, for `--version` of the commands and the log of a run |
 | `deploy/systemd/` | systemd units and their setup |
 
 ## tests
