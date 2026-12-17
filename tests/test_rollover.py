@@ -352,6 +352,12 @@ def test_default_timeout_comes_from_gruenbeck(tmp_path: pathlib.Path) -> None:
             " expected a non-empty text",
         ),
         (
+            {"softWaterSystem": {"host": "http://192.168.1.20"}},
+            "[-] invalid configuration: invalid config parameter softWaterSystem.host"
+            " 'http://192.168.1.20': expected a host name or IP address, optionally with"
+            " ':<port>', without 'http://' and without a path",
+        ),
+        (
             {"softWaterSystem": {"host": "h", "timeout": 0}},
             "[-] invalid configuration: invalid config parameter softWaterSystem.timeout 0:"
             " must be a number greater than 0",

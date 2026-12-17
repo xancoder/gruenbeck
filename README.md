@@ -90,7 +90,7 @@ The section `softWaterSystem` configures the connection to the soft water system
 
 | key | meaning |
 |-----|---------|
-| `host` | host name (or IP address) of the soft water system |
+| `host` | host name or IP address of the soft water system, optionally with `:<port>`, for example `softliq.lan`, `192.168.1.20` or `softliq.lan:8080` (an IPv6 address in brackets: `[fe80::1]:80`). Without `http://` and without a path: the program adds them itself, and a value such as `http://192.168.1.20` or `192.168.1.20/` is a problem of the configuration |
 | `timeout` | optional, seconds to wait for the connection and for the response of the device, per attempt (number greater than 0, default `30`) |
 | `retries` | optional, how often a failed request is repeated (whole number, 0 or greater, default `5`) |
 | `retryDelay` | optional, backoff factor in seconds (number, 0 or greater, default `5`): the first repeat follows at once, the next ones after 2, 4, 8 ... times `retryDelay` (at most 2 minutes each) |
