@@ -152,7 +152,7 @@ def write_data(
 
     # write into a temporary file next to the target and replace the target
     # afterwards, so an interruption never leaves a truncated data file
-    logger.info("data to write: %s", data)
+    logger.info("writing %d rows to %s", len(write_list), file_object.name)
     tmp_file = file_object.with_name(f".{file_object.name}.tmp")
     try:
         with tmp_file.open(mode="w", newline="", encoding="utf-8") as csv_out_file:

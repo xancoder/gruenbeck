@@ -223,9 +223,11 @@ The `--output-dir` must be outside of the repository. Use `systemctl --user` and
 | Stop the schedule | `sudo systemctl disable --now gruenbeck-collector.timer` |
 | Remove the units | `sudo rm /etc/systemd/system/gruenbeck-collector.service /etc/systemd/system/gruenbeck-collector.timer && sudo systemctl daemon-reload` |
 
-The collector also writes warnings and errors to `log/gruenbeck_error.log` (relative to the
-repository). The unit starts it without `-l`, so its log messages are in that file, not in
-the journal.
+The collector logs to the journal and to a file. The unit starts it without `-l`, so the
+journal (stderr of the service) has the warnings and errors of a run, for example why a run
+failed. `log/gruenbeck_error.log` (relative to the repository) has every run: its start with
+the version, what it stored, whether the data mail was sent, and the warnings and errors (see
+[manually running](../../README.md#manually-running) in the main README).
 
 ## Cron (alternative)
 
@@ -238,6 +240,10 @@ crontab -e
 ```
 
 Cron does not make up a run that was missed while the machine was off.
+
+Warnings and errors are also printed to stderr, and cron mails what a command prints to the
+local user of the crontab (see `MAILTO` in `man 5 crontab`). A warning or a failed run
+therefore also gives a local cron mail, unless you set `MAILTO=""` above the line.
 
 ## Switching from cron to systemd
 

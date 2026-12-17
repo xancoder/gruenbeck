@@ -18,7 +18,7 @@ import typing
 import pytest
 import requests
 
-from gruenbeck import analysis, cli, collector, config, device, errors, mail, storage
+from gruenbeck import analysis, cli, collector, config, device, errors, mail, storage, version
 
 if typing.TYPE_CHECKING:
     from conftest import FakeSMTP
@@ -460,10 +460,11 @@ def test_expected_error_of_the_data_mail_is_logged_without_traceback(
     assert collect() == 1
 
     lines = (tmp_path / "errors.log").read_text().splitlines()
-    assert [line.split(" - ", 3)[2:] for line in lines] == [
+    assert [line.split(" - ", 3)[2:] for line in lines if " - ERROR - " in line] == [
         ["ERROR", "mail sending failed: Authentication failed: (535, b'bad credentials')"],
         ["ERROR", "data was collected and stored, but email sending failed"],
     ]
+    assert "Traceback" not in "\n".join(lines)
     assert smtp.messages() == []
 
 
@@ -595,14 +596,53 @@ def test_importing_the_package_configures_no_logging() -> None:
     assert result.stdout == "0 [] []\n"
 
 
-def test_setup_logging_configures_the_package_logger(tmp_path: pathlib.Path) -> None:
-    cli.setup_logging(True, tmp_path / "errors.log")
+@pytest.mark.parametrize(
+    ("log_console", "console_level"), [(False, logging.WARNING), (True, logging.INFO)]
+)
+def test_setup_logging_configures_the_package_logger(
+    tmp_path: pathlib.Path, log_console: bool, console_level: int
+) -> None:
+    cli.setup_logging(log_console, tmp_path / "errors.log")
 
     assert cli.package_logger.level == logging.INFO
-    assert [type(h).__name__ for h in cli.package_logger.handlers] == [
-        "StreamHandler",
-        "RotatingFileHandler",
+    # stderr always has a handler (the journal of the service), the file takes INFO and above
+    assert [(type(h).__name__, h.level) for h in cli.package_logger.handlers] == [
+        ("StreamHandler", console_level),
+        ("RotatingFileHandler", logging.INFO),
     ]
+
+
+def test_log_file_of_a_successful_run_has_the_start_and_the_line_of_the_run(
+    collect: collections.abc.Callable[..., int],
+    tmp_path: pathlib.Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert collect() == 0
+
+    entries = [
+        line.split(" - ", 3)[2:] for line in (tmp_path / "errors.log").read_text().splitlines()
+    ]
+    # a good run has no warning and no error: nothing for stderr (the journal of the service)
+    assert {level for level, _ in entries} == {"INFO"}
+    messages = [message for _, message in entries]
+    assert messages[0] == f"run script: {sys.argv[0]}, version {version.get_version()}"
+    assert messages[-3].startswith("stored 14 days (2026-11-09 to 2026-11-22) in ")
+    assert messages[-2:] == ["mail sent successfully", "Data collection completed"]
+    assert capsys.readouterr().err == ""
+
+
+def test_failed_run_shows_its_error_on_stderr_without_option_l(
+    collect: collections.abc.Callable[..., int],
+    config_data: dict[str, typing.Any],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    del config_data["dataPath"]
+
+    assert collect() == 1
+
+    # the journal of the service: the error, none of the INFO lines of the run
+    (line,) = capsys.readouterr().err.splitlines()
+    assert " - gruenbeck.cli - ERROR - no config parameter: 'dataPath'" in line
 
 
 # --- the SMTP password from the credential of systemd (P009-S14) ---------------------

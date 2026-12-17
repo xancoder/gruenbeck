@@ -272,12 +272,16 @@ def test_write_data_takes_the_values_as_text(tmp_path: pathlib.Path) -> None:
     ]
 
 
-def test_write_data_logs_the_data(tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture) -> None:
+def test_write_data_logs_the_number_of_rows_and_the_file_not_the_data(
+    tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture
+) -> None:
     caplog.set_level(logging.INFO, logger=storage.logger.name)
+    data = {f"2026-11-{day:02d}": 4700 + day for day in range(1, 23)}
 
-    storage.write_data(tmp_path / "p_2026.csv", FIELDNAMES, {"2026-11-22": 101}, ISO)
+    storage.write_data(tmp_path / "p_2026.csv", FIELDNAMES, data, ISO)
 
-    assert caplog.messages == ["data to write: {'2026-11-22': 101}"]
+    # a year of values would be hundreds of entries in the log file
+    assert caplog.messages == ["writing 22 rows to p_2026.csv"]
 
 
 def test_write_data_keeps_the_mode_of_an_existing_file(tmp_path: pathlib.Path) -> None:

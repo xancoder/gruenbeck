@@ -325,6 +325,52 @@ def test_run_over_the_year_change_writes_both_files(run: Run, tmp_path: pathlib.
     assert len(stored_2025) == 12
 
 
+def test_run_logs_what_it_stored(
+    run: Run, tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO, logger="gruenbeck")
+
+    run(DEVICE_2026_11_23)
+
+    data_file = tmp_path / "data" / f"{PREFIX}_2026.csv"
+    assert [r.getMessage() for r in caplog.records if r.getMessage().startswith("stored ")] == [
+        f"stored 14 days (2026-11-09 to 2026-11-22) in {data_file}"
+    ]
+
+
+def test_run_over_the_year_change_logs_both_files(
+    run: Run, tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO, logger="gruenbeck")
+    response = {name: str(n) for n, name in enumerate(PARAMETERS, start=1)}
+
+    run(response, today=day("2026-01-03"))
+
+    files = [tmp_path / "data" / f"{PREFIX}_{year}.csv" for year in (2025, 2026)]
+    assert f"stored 14 days (2025-12-20 to 2026-01-02) in {files[0]}, {files[1]}" in caplog.messages
+
+
+def test_run_with_first_date_logs_only_the_days_it_stored(
+    run: Run, tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO, logger="gruenbeck")
+
+    run(DEVICE_2026_11_23, firstDate="2026-11-20")
+
+    data_file = tmp_path / "data" / f"{PREFIX}_2026.csv"
+    assert f"stored 3 days (2026-11-20 to 2026-11-22) in {data_file}" in caplog.messages
+
+
+def test_run_that_writes_nothing_logs_no_stored_line(
+    run: Run, caplog: pytest.LogCaptureFixture, mails: list[tuple[str, typing.Any]]
+) -> None:
+    caplog.set_level(logging.INFO, logger="gruenbeck")
+
+    assert run({**DEVICE_2026_11_23, "D_Y_1": "101"}) == 1
+
+    assert not [message for message in caplog.messages if message.startswith("stored ")]
+
+
 def test_run_with_unknown_parameter_fails_without_writing(
     run: Run, tmp_path: pathlib.Path, mails: list[tuple[str, typing.Any]]
 ) -> None:
@@ -603,10 +649,13 @@ def logging_handlers() -> collections.abc.Iterator[list[logging.Handler]]:
         handler.close()
 
 
-def test_log_file_takes_warnings_and_errors_but_no_infos(
-    logging_handlers: list[logging.Handler],
-    tmp_path: pathlib.Path,
-    capsys: pytest.CaptureFixture[str],
+def levels_and_messages(text: str) -> list[list[str]]:
+    """[level, message] of the lines of a log (format: time - logger - level - message)"""
+    return [line.split(" - ", 3)[2:] for line in text.splitlines()]
+
+
+def test_log_file_takes_infos_warnings_and_errors(
+    logging_handlers: list[logging.Handler], tmp_path: pathlib.Path
 ) -> None:
     log_file = tmp_path / "collector.log"
     logging_handlers += cli.setup_logging(False, log_file)
@@ -615,12 +664,29 @@ def test_log_file_takes_warnings_and_errors_but_no_infos(
     cli.logger.warning("the device clock is off")
     cli.logger.error("an error")
 
-    lines = log_file.read_text().splitlines()
-    assert [line.split(" - ", 3)[2:] for line in lines] == [
+    assert levels_and_messages(log_file.read_text()) == [
+        ["INFO", "an info"],
         ["WARNING", "the device clock is off"],
         ["ERROR", "an error"],
     ]
-    assert capsys.readouterr().err == ""
+
+
+def test_stderr_takes_warnings_and_errors_without_option_l(
+    logging_handlers: list[logging.Handler],
+    tmp_path: pathlib.Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    logging_handlers += cli.setup_logging(False, tmp_path / "collector.log")
+
+    cli.logger.info("an info")
+    cli.logger.warning("the device clock is off")
+    cli.logger.error("an error")
+
+    # no INFO, and no line twice: one handler for stderr
+    assert levels_and_messages(capsys.readouterr().err) == [
+        ["WARNING", "the device clock is off"],
+        ["ERROR", "an error"],
+    ]
 
 
 def test_console_logging_with_option_l_starts_at_info(
@@ -628,12 +694,15 @@ def test_console_logging_with_option_l_starts_at_info(
     tmp_path: pathlib.Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    logging_handlers += cli.setup_logging(True, tmp_path / "collector.log")
+    log_file = tmp_path / "collector.log"
+    logging_handlers += cli.setup_logging(True, log_file)
 
     cli.logger.info("an info")
+    cli.logger.error("an error")
 
-    assert "INFO - an info" in capsys.readouterr().err
-    assert (tmp_path / "collector.log").read_text() == ""
+    expected = [["INFO", "an info"], ["ERROR", "an error"]]
+    assert levels_and_messages(capsys.readouterr().err) == expected
+    assert levels_and_messages(log_file.read_text()) == expected
 
 
 # --- merging new and stored values (P006-S1) ----------------------------------------

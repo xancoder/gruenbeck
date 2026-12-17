@@ -77,8 +77,8 @@ def test_help_lists_the_options(tmp_path: pathlib.Path) -> None:
     # the layout of the help text differs between Python versions
     for long_option, short_option, text in (
         ("--config-file", "-c", "set config file"),
-        ("--log-console", "-l", "activate console logging"),
-        ("--log-error", "-e", "log warnings and errors to file"),
+        ("--log-console", "-l", "also log info messages to the console"),
+        ("--log-error", "-e", "log file for info messages, warnings and errors"),
     ):
         assert re.search(rf"{long_option}\b.*, {short_option}\b", result.stdout), long_option
         assert text in result.stdout
@@ -92,11 +92,13 @@ def test_defaults_are_relative_to_the_working_directory(tmp_path: pathlib.Path) 
     assert result.returncode == 1
     log = (tmp_path / "log" / "gruenbeck_error.log").read_text()
     # default ./src/config.json, normalized by pathlib
-    assert (
-        "ERROR - no configuration: [Errno 2] No such file or directory: 'src/config.json'"
-    ) in log
-    # no console logging without -l
-    assert result.stderr == ""
+    error = "ERROR - no configuration: [Errno 2] No such file or directory: 'src/config.json'"
+    assert error in log
+    # without -l stderr (the journal of the service) has only the error, the file also the start
+    assert " - INFO - run script: " in log
+    (line,) = result.stderr.splitlines()
+    assert line.endswith(f" - gruenbeck.cli - {error}")
+    assert line in log
 
 
 def test_missing_log_folder_fails_before_the_run(tmp_path: pathlib.Path) -> None:
@@ -156,8 +158,11 @@ def test_run_with_options(
     # -l: INFO and above on the console (stderr), also from other modules of the package
     err = capsys.readouterr().err
     assert "gruenbeck.cli - INFO - Data collection completed" in err
-    assert "gruenbeck.storage - INFO - data to write:" in err
-    assert log_file.read_text() == ""
+    assert f" rows to {files[0].name}\n" in err
+    assert "gruenbeck.storage - INFO - writing " in err
+    assert "gruenbeck.collector - INFO - stored " in err
+    # the log file takes INFO and above as well: the same lines, once each
+    assert log_file.read_text() == err
 
 
 @pytest.mark.parametrize(

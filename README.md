@@ -28,7 +28,7 @@ uv sync --all-extras       # dev tools and the extra: what CI installs
 
 Without the extra, the tests that need pandas and matplotlib are skipped; `uv sync --all-extras` runs all of them.
 
-To update an installation such as the one on the Raspberry Pi, run `git pull` and then `uv sync --no-dev --locked` again in the repository. `./.venv/bin/gruenbeck-collect --version` shows the installed version; the log file shows the version of every run.
+To update an installation such as the one on the Raspberry Pi, run `git pull` and then `uv sync --no-dev --locked` again in the repository. `./.venv/bin/gruenbeck-collect --version` shows the installed version; the first line of every run in the log file (`run script: …, version …`) shows its version.
 
 On the Raspberry Pi, call the commands of the virtual environment (`./.venv/bin/gruenbeck-collect` and so on), as the scheduled runs do: they need no uv and change nothing. A plain `uv run <command>` syncs the virtual environment first and installs the dev tools, which production does not need.
 
@@ -143,7 +143,24 @@ Before it writes anything, the data collector reads every yearly file it needs. 
 
 Scheduled runs call the same command of the virtual environment, so uv is not needed at run time.
 
-Warnings and errors are written to the rotating file `./log/gruenbeck_error.log` (option `--log-error` / `-e`). With `-l` the data collector also logs everything from INFO on to the console; scheduled runs do without it, so the log file is the place to look for warnings.
+The data collector logs to two places:
+
+| place | takes |
+|-------|-------|
+| stderr (the console; for a systemd service the journal) | warnings and errors, with `-l` / `--log-console` also info messages |
+| the rotating file `./log/gruenbeck_error.log` (option `--log-error` / `-e`) | info messages, warnings and errors |
+
+A scheduled run (`ExecStart` of the unit has no `-l`) therefore shows why it failed in `journalctl -u gruenbeck-collector.service`, and the log file tells for every run when it started, in which version, what it stored and whether the data mail went out:
+
+```text
+2026-12-14 16:00:01 - gruenbeck.cli - INFO - run script: ./.venv/bin/gruenbeck-collect, version 0.3.1
+2026-12-14 16:00:04 - gruenbeck.storage - INFO - writing 348 rows to gruenbeck_water_consumption_2026.csv
+2026-12-14 16:00:04 - gruenbeck.collector - INFO - stored 14 days (2026-11-30 to 2026-12-13) in /home/pi/gruenbeck-new/data/gruenbeck_water_consumption_2026.csv
+2026-12-14 16:00:07 - gruenbeck.collector - INFO - mail sent successfully
+2026-12-14 16:00:07 - gruenbeck.cli - INFO - Data collection completed
+```
+
+The rows of the second line are those of the whole yearly file, the third line counts the days of the device that the run stored (14 with the 14 day memory of the device, minus the days before `dataFile.firstDate`). A run that fails has no `stored` line.
 
 ### data mail
 

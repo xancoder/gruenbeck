@@ -98,6 +98,7 @@ def collect_and_store(config: configuration.Configuration) -> CollectResult:
     )
 
     # provides files per year and handle year change
+    written = []
     for year in years:
         data_existing = dict(stored_by_year[year])
         data_existing.update(
@@ -107,12 +108,17 @@ def collect_and_store(config: configuration.Configuration) -> CollectResult:
                 if day.year == year
             }
         )
-        storage.write_data(
-            storage.get_data_file(data_path, data_file.prefix, year),
-            data_file.fieldnames,
-            data_existing,
-            data_file.date_pattern,
-        )
+        path = storage.get_data_file(data_path, data_file.prefix, year)
+        storage.write_data(path, data_file.fieldnames, data_existing, data_file.date_pattern)
+        written.append(path)
+    # the line of the run in the log file: what is stored now (new_values is never empty)
+    logger.info(
+        "stored %d days (%s to %s) in %s",
+        len(new_values),
+        min(new_values),
+        max(new_values),
+        ", ".join(str(path) for path in written),
+    )
     return CollectResult(data_path, now.date())
 
 

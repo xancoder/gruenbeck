@@ -35,23 +35,21 @@ def setup_logging(
     """
     attach the handlers to the logger of the package and let it pass INFO and above
 
-    The rotating file takes warnings as well as errors: scheduled runs (systemd timer,
-    cron) have no console, so a warning would be lost otherwise.
-    :param log_console: also log INFO and above to the console (stderr)
+    - stderr always takes warnings and errors: a scheduled run (systemd timer) has no
+      console, but its stderr is the journal, which shows why a run failed
+    - the rotating file takes INFO and above, so it also tells that a run went well
+    :param log_console: log INFO and above to the console (stderr), not only warnings and errors
     :param log_file: path of the rotating log file
     :return: list of the added handlers
     :raises OSError: the log file cannot be opened (e.g. its folder is missing)
     """
-    handlers: list[logging.Handler] = []
     log_rotate_file = logging.handlers.RotatingFileHandler(
         f"{log_file}", maxBytes=8000000, backupCount=5
     )
-    log_rotate_file.setLevel(logging.WARNING)
-    handlers.append(log_rotate_file)
-    if log_console:
-        console = logging.StreamHandler()
-        console.setLevel(logging.INFO)
-        handlers.insert(0, console)
+    log_rotate_file.setLevel(logging.INFO)
+    console = logging.StreamHandler()
+    console.setLevel(logging.INFO if log_console else logging.WARNING)
+    handlers: list[logging.Handler] = [console, log_rotate_file]
     package_logger.setLevel(logging.INFO)
     for handler in handlers:
         handler.setFormatter(formatter)
@@ -146,11 +144,16 @@ def collect(argv: Sequence[str] | None = None) -> int:
     )
     configuration.add_config_file_option(parser)
     version.add_version_option(parser)
-    parser.add_argument("--log-console", "-l", help="activate console logging", action="store_true")
+    parser.add_argument(
+        "--log-console",
+        "-l",
+        help="also log info messages to the console (warnings and errors always go there)",
+        action="store_true",
+    )
     parser.add_argument(
         "--log-error",
         "-e",
-        help="log warnings and errors to file",
+        help="log file for info messages, warnings and errors",
         required=False,
         default="./log/gruenbeck_error.log",
     )
