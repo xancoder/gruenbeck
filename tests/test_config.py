@@ -8,6 +8,7 @@ import json
 import logging
 import math
 import pathlib
+import traceback
 import typing
 
 import pytest
@@ -560,6 +561,51 @@ def test_file_has_to_be_a_json_object(tmp_path: pathlib.Path, text: str, problem
 
     assert str(err.value).startswith(f"configuration file {path} {problem}")
     assert err.value.mail is None
+
+
+@pytest.mark.parametrize(
+    "load",
+    [
+        configuration.read_configuration_file,
+        configuration.load_configuration,
+        configuration.load_soft_water_system,
+    ],
+)
+def test_unreadable_file_is_a_configuration_error(
+    unreadable_config_file: tuple[pathlib.Path, str],
+    load: collections.abc.Callable[[pathlib.Path], object],
+) -> None:
+    path, message = unreadable_config_file
+
+    with pytest.raises(configuration.ConfigurationError) as err:
+        load(path)
+
+    assert err.value.problems == [message]
+    # the mail settings are in the file: no error mail is possible
+    assert err.value.mail is None
+
+
+def test_file_that_cannot_be_opened_keeps_the_error_as_cause(tmp_path: pathlib.Path) -> None:
+    with pytest.raises(configuration.ConfigurationError) as err:
+        configuration.load_configuration(tmp_path)
+
+    assert isinstance(err.value.__cause__, IsADirectoryError)
+    # the path is named once, not again by the error of the operating system
+    assert str(err.value).count(str(tmp_path)) == 1
+
+
+def test_file_that_is_no_utf_8_is_a_problem_without_its_content(tmp_path: pathlib.Path) -> None:
+    path = tmp_path / "config.json"
+    path.write_bytes('{"mail": {"senderPassword": "hunter2-ü"}}'.encode("latin-1"))
+
+    with pytest.raises(configuration.ConfigurationError) as err:
+        configuration.load_configuration(path)
+
+    # neither the message nor a traceback shows the file, which can hold the password
+    assert err.value.__cause__ is None
+    shown = "".join(traceback.format_exception(err.value))
+    assert "hunter2" not in shown
+    assert "0xfc" not in shown
 
 
 @pytest.mark.parametrize(

@@ -50,7 +50,7 @@ _MISSING = object()
 
 class ConfigurationError(errors.GruenbeckError, ValueError):
     """
-    the configuration file is invalid; str() lists every problem
+    the configuration file is invalid or cannot be read; str() lists every problem
 
     `mail` is the mail section if that part is valid (to send the error mail), else None.
     Also a ValueError: the file has an invalid value.
@@ -188,16 +188,26 @@ def read_configuration_file(configuration_file: str | os.PathLike[str]) -> dict[
     """
     the JSON object of the configuration file, not checked
     :raises FileNotFoundError: the file does not exist
-    :raises ConfigurationError: the file is not valid JSON or not a JSON object
+    :raises ConfigurationError: the file cannot be read (e.g. no permission, a folder, not
+        UTF-8), is not valid JSON or not a JSON object
     """
     path = pathlib.Path(configuration_file)
-    with path.open(encoding="utf-8") as json_data_file:
-        try:
-            data = json.load(json_data_file)
-        except json.JSONDecodeError as err:
-            raise ConfigurationError(
-                [f"configuration file {path} is not valid JSON: {err}"]
-            ) from err
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        raise
+    except OSError as err:
+        # strerror: without the path, which is in the message already
+        raise ConfigurationError(
+            [f"cannot read the configuration file {path}: {err.strerror}"]
+        ) from err
+    except UnicodeDecodeError:
+        # no chained error: its text names bytes of the file, which can hold the password
+        raise ConfigurationError([f"configuration file {path} is not valid UTF-8"]) from None
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError as err:
+        raise ConfigurationError([f"configuration file {path} is not valid JSON: {err}"]) from err
     if not isinstance(data, dict):
         raise ConfigurationError([f"configuration file {path} must contain a JSON object"])
     return data
@@ -214,7 +224,8 @@ def load_configuration(
         problem and `mail.sender_password` is empty. A password that is there is checked.
     :return: Configuration with absolute paths
     :raises FileNotFoundError: the file does not exist
-    :raises ConfigurationError: a key is missing or has an invalid value
+    :raises ConfigurationError: the file cannot be read (see read_configuration_file()), a key is
+        missing or has an invalid value
     """
     path = pathlib.Path(configuration_file)
     data = read_configuration_file(path)
@@ -248,7 +259,8 @@ def load_soft_water_system(configuration_file: str | os.PathLike[str]) -> SoftWa
     neither checked nor reported as unknown.
     :param configuration_file: path of the JSON file
     :raises FileNotFoundError: the file does not exist
-    :raises ConfigurationError: every problem of the section (also: it is missing or no object)
+    :raises ConfigurationError: the file cannot be read (see read_configuration_file()), or every
+        problem of the section (also: it is missing or no object)
     """
     data = read_configuration_file(configuration_file)
     problems: list[str] = []

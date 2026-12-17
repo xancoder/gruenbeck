@@ -11,6 +11,7 @@ import collections.abc
 import pathlib
 import subprocess
 import sys
+import types
 import typing
 
 import pytest
@@ -103,6 +104,23 @@ def test_other_missing_module_is_not_the_missing_extra(
 
     assert not isinstance(excinfo.value, analysis.AnalysisError)
     assert excinfo.value.name == name
+
+
+def test_unreadable_configuration_file_exits_with_1(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    unreadable_config_file: tuple[pathlib.Path, str],
+) -> None:
+    # the packages of the extra are imported first, but nothing of them is used here
+    for name in ("matplotlib", "matplotlib.pyplot", "pandas"):
+        monkeypatch.setitem(sys.modules, name, types.ModuleType(name))
+    path, message = unreadable_config_file
+
+    assert cli.analyse(["--config-file", str(path)]) == 1
+
+    captured = capsys.readouterr()
+    assert captured.err == f"gruenbeck-analyse: {message}\n"
+    assert captured.out == ""
 
 
 @pytest.mark.parametrize(

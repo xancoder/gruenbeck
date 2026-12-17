@@ -153,6 +153,24 @@ def test_missing_configuration_exits_with_1_without_mail(
     assert "no configuration: [Errno 2]" in (tmp_path / "e.log").read_text()
 
 
+def test_unreadable_configuration_exits_with_1_and_is_logged_without_mail(
+    collect: collections.abc.Callable[..., int],
+    mails: list[tuple[str, typing.Any]],
+    unreadable_config_file: tuple[pathlib.Path, str],
+    tmp_path: pathlib.Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    path, message = unreadable_config_file
+
+    assert cli.collect(["-c", str(path), "-e", str(tmp_path / "e.log")]) == 1
+
+    assert mails == []
+    log = (tmp_path / "e.log").read_text()
+    assert f" - ERROR - {message}\n" in log
+    assert "Traceback" not in log
+    assert "Traceback" not in capsys.readouterr().err
+
+
 def test_invalid_configuration_exits_with_1_and_error_mail(
     collect: collections.abc.Callable[..., int],
     mails: list[tuple[str, typing.Any]],

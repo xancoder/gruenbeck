@@ -2,6 +2,20 @@
 
 All notable changes of this project. The file is generated from the commit messages with git-cliff (see "release" in CONTRIBUTING.md); do not edit it by hand.
 
+## [0.3.1] - 2026-12-17
+
+### Bug fixes
+
+- **config:** Handle unreadable configuration files cleanly
+
+### Build
+
+- **deps:** Bump the uv group across 1 directory with 2 updates
+- **deps:** Bump https://github.com/crate-ci/typos
+
+### CI
+
+- **deps:** Bump astral-sh/setup-uv
 ## [0.3.0] - 2026-11-28
 
 ### Features
@@ -32,6 +46,10 @@ All notable changes of this project. The file is generated from the commit messa
 ### CI
 
 - Test without the analysis extra, audit dependencies, target development
+
+### Miscellaneous
+
+- **changelog:** Update 0.3.0 release notes
 ## [0.2.0] - 2026-11-27
 
 ### Features

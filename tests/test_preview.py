@@ -355,6 +355,18 @@ def test_send_to_needs_the_password(
 
 
 def test_unreadable_configuration_file_exits_with_1(
+    unreadable_config_file: tuple[pathlib.Path, str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    path, message = unreadable_config_file
+
+    assert preview.main(["-c", str(path)]) == 1
+
+    captured = capsys.readouterr()
+    assert captured.err == f"[-] invalid configuration: {message}\n"
+    assert captured.out == ""
+
+
+def test_configuration_file_without_a_json_object_exits_with_1(
     tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     config_file = tmp_path / "config.json"

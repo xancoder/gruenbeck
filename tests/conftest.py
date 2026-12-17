@@ -3,6 +3,7 @@ import copy
 import email
 import email.message
 import email.policy
+import errno
 import json
 import logging
 import os
@@ -89,6 +90,36 @@ def loaded_config(
 ) -> config.Configuration:
     """config_data, loaded and checked"""
     return config.load_configuration(write_config(config_data))
+
+
+@pytest.fixture(params=["folder", "no-permission", "not-utf-8"])
+def unreadable_config_file(
+    request: pytest.FixtureRequest, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[pathlib.Path, str]:
+    """
+    a configuration file that is there but cannot be read, one test for each reason
+    :return: its path and the message of the ConfigurationError
+    """
+    path = tmp_path / "config.json"
+    if request.param == "folder":
+        path.mkdir()
+        return path, f"cannot read the configuration file {path}: Is a directory"
+    if request.param == "not-utf-8":
+        # e.g. an editor that saves in Latin-1
+        path.write_bytes('{"mail": {"subject": "Grünbeck"}}'.encode("latin-1"))
+        return path, f"configuration file {path} is not valid UTF-8"
+
+    path.write_text("{}")
+    real_open = pathlib.Path.open
+
+    # chmod 000 does not stop root, so the missing permission is simulated
+    def refuse(self: pathlib.Path, *args: typing.Any, **kwargs: typing.Any) -> typing.Any:
+        if self == path:
+            raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), str(self))
+        return real_open(self, *args, **kwargs)
+
+    monkeypatch.setattr(pathlib.Path, "open", refuse)
+    return path, f"cannot read the configuration file {path}: Permission denied"
 
 
 class FakeSMTP:
