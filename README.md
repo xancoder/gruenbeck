@@ -4,20 +4,62 @@
 
 > This python package collects water consumption data from a "Grünbeck" soft water system and stores into csv file
 
+## Quick start
+
+From a clone to the weekly run, on a machine with git, [uv](https://docs.astral.sh/uv/) and systemd, such as the Raspberry Pi. Every step links to the details.
+
+1. Get the code, install the data collector and create the folders it writes to ([install](#install-dependencies-into-a-virtual-environment)):
+
+   ```shell script
+   git clone https://github.com/xancoder/gruenbeck.git
+   cd gruenbeck
+   uv sync --no-dev --locked
+   mkdir -p data log
+   ```
+
+2. Create the configuration ([config.json](#create-the-configjson)):
+
+   ```shell script
+   cp src/config.example.json src/config.json
+   chmod 600 src/config.json
+   ```
+
+   Fill in the address of the soft water system, the mail server, the password and the recipients, and delete `dataFile.firstDate`, which a new installation usually does not need.
+
+3. Ask the device without writing a file or sending a mail ([dry run](#dry-run)). The last line says what a run would store:
+
+   ```shell script
+   ./.venv/bin/gruenbeck-collect --dry-run
+   ```
+
+4. Send the data mail to your own address ([preview](#preview-of-the-data-mail)). Before the first run it has no values yet; that it arrives shows that the mail settings work:
+
+   ```shell script
+   ./.venv/bin/gruenbeck-preview-mail --send-to me@example.com
+   ```
+
+5. Generate the units for the current user and this repository, then run the `sudo` commands the script prints ([system service](deploy/systemd/README.md#system-service-recommended)):
+
+   ```shell script
+   ./deploy/systemd/setup_systemd.py
+   ```
+
+6. Run the collector once now and check the schedule. This run stores the values and sends the data mail to the recipients. Start it after the daily rollover of the device (here about 10:05), because the first run has no stored values to compare with ([Scheduling](#scheduling)):
+
+   ```shell script
+   sudo systemctl start gruenbeck-collector.service
+   systemctl list-timers gruenbeck-collector.timer
+   ```
+
+If something fails, see [Troubleshooting](#troubleshooting).
+
 ## Getting Started
-
-### clone git repository
-
-```shell script
-git clone https://github.com/xancoder/gruenbeck.git
-```
 
 ### install dependencies into a virtual environment
 
-The project uses [uv](https://docs.astral.sh/uv/) and needs Python 3.12 or newer (uv installs it if missing). `.python-version` pins `3.15`, the version on the Raspberry Pi, for the virtual environment; CI tests 3.12 (the lowest supported version), 3.14 and 3.15. `uv sync` creates the virtual environment `./.venv` from `pyproject.toml` and `uv.lock` and installs the package `gruenbeck` (from `src/gruenbeck/`) with the commands `gruenbeck-collect`, `gruenbeck-analyse`, `gruenbeck-preview-mail` and `gruenbeck-log-rollover` into `./.venv/bin`:
+The project uses [uv](https://docs.astral.sh/uv/) and needs Python 3.12 or newer (uv installs it if missing). `.python-version` pins `3.15`, the version on the Raspberry Pi, for the virtual environment; CI tests 3.12 (the lowest supported version), 3.14 and 3.15. In the folder of the repository, `uv sync` creates the virtual environment `./.venv` from `pyproject.toml` and `uv.lock` and installs the package `gruenbeck` (from `src/gruenbeck/`) with the commands `gruenbeck-collect`, `gruenbeck-analyse`, `gruenbeck-preview-mail` and `gruenbeck-log-rollover` into `./.venv/bin`:
 
 ```shell script
-cd gruenbeck
 uv sync --no-dev --locked  # data collector only (production, e.g. the Raspberry Pi)
 uv sync                    # plus the dev tools (the group `dev` in pyproject.toml)
 uv sync --extra analysis   # plus pandas and matplotlib for gruenbeck-analyse
@@ -348,3 +390,48 @@ The script should run once a week. Three ways are described in [deploy/systemd/R
 NOTE: The data collector stores the value of `D_Y_2_n` under today minus n days, so the run has to take place after the daily rollover of the soft water system, when `D_Y_2_1` is the consumption of the day before. The rollover does not follow the device clock: this device moves its values on every day at about 10:05, before and after its clock was set on 2026-11-19 (measured with `gruenbeck-log-rollover`). A value therefore covers the 24 hours from one rollover to the next and is stored under the day it starts. The weekly run (Monday 16:00) is well after the rollover and is based on the 14-day memory of the soft water system.
 
 Before it writes anything, the data collector compares the new values with the days that are stored already (7 days for weekly runs); values of past days do not change on the device. If they differ, it writes nothing and fails with an error mail and exit code 1. If every new value equals the stored value of the day before, the run was probably before the rollover, for example a missed run that the systemd timer makes up (`Persistent=true`) in the morning; run it again later (`--dry-run` tells whether it would succeed now). A run before the rollover is not detected when there is no stored day to compare with (the first run, or after a pause of more than 14 days). The data collector also reads the device clock (`D_C_4_2`) and logs a warning in `log/gruenbeck_error.log` if it is missing, invalid or more than 15 minutes off; it is unknown whether the device switches to daylight saving time by itself.
+
+## Troubleshooting
+
+### no data mail on Monday
+
+Look in this order, in the folder of the repository (with a [user service](deploy/systemd/README.md#user-service-alternative) add `--user` to `systemctl` and `journalctl`):
+
+1. Did the run start, and did it fail?
+
+   ```shell script
+   systemctl list-timers gruenbeck-collector.timer
+   systemctl status gruenbeck-collector.service
+   ```
+
+2. Why did it fail? The journal has the warnings and errors (add `sudo` if your user may not read it):
+
+   ```shell script
+   journalctl -u gruenbeck-collector.service
+   ```
+
+3. What did the run do? `log/gruenbeck_error.log` has every run with its start, the version, what it stored and whether the mail was sent.
+
+If the run says `mail sent successfully` and there is still no mail, look into the spam folder and at `mail.recipients`; a refused recipient has a warning in the log. A failed run sends an error mail with the subject `gruenbeck data collector failure` (the exceptions are under [exit codes](#exit-codes)).
+
+### messages and what to do
+
+`…` stands for a path, a value or the reason. After a correction, `./.venv/bin/gruenbeck-collect --dry-run` shows whether a run would succeed; it does not try to send a mail.
+
+| message | cause | what to do |
+|---------|-------|------------|
+| `no configuration: … not found` | the command looked at another place, usually because it was not started in the folder of the repository | start it there, or name the file with `--config-file` / `-c` or `GRUENBECK_CONFIG` |
+| `cannot open the log file: …` | the folder `log/` is missing, or the command was not started in the folder of the repository | `mkdir -p log`, or name the file with `--log-error` / `-e` |
+| `cannot read the configuration file …` | the user of the service may not read the file, or it is not a file | let that user own the file ([config.json](#create-the-configjson)) |
+| `no config parameter: …`, `invalid config parameter …`, `configuration file … is not valid JSON: …` | a key is missing or wrong; one message lists all of them | correct the named keys |
+| `no SMTP password: set …` | neither the key nor the credential is there; a command started by hand does not get the systemd credential | set the key, or start the collector through the service ([credential](#smtp-password-as-a-systemd-credential)) |
+| `failed to get device data…` | the device is off or not reachable, `softWaterSystem.host` is wrong, or its web interface is open in a browser | check the address, close the web interface, try again |
+| `one day late: the run was probably before the daily rollover of the device; run again later …` | the run was before the daily rollover, for example a missed run made up in the morning | start the service again later ([Scheduling](#scheduling)) |
+| `the new values differ from the stored ones (…): nothing written; check the data files and the device` | a yearly file was changed, or the device reports other values for days that are stored | the dry run marks these days `differs`. Correct the yearly file (the last data mail has a copy), or keep it and set `dataFile.firstDate` to the day after the last such day |
+| `… has no column …`, `… the date … does not match dataFile.datePattern …`, `… no value in the column …`, each with `nothing written` | a yearly file does not fit the section `dataFile` | correct the file named in the message (at the line it names), or `datePattern` / `fieldnames` |
+| `no data was processed: all … values are before dataFile.firstDate …` | `dataFile.firstDate` is later than every day of the device | correct or delete the key |
+| `creation data folder failed: …` (dry run: `data folder not usable: …`) | the data folder cannot be created or used, e.g. its parent folder is missing | create the parent folder or correct `dataPath` |
+| `unexpected error: PermissionError: …`, `unexpected error: OSError: … Read-only file system …` | the data folder or a file in it belongs to another user, or the folder is not one the hardened service may write to | give it to the user of the service, or generate the units with `--write-path` ([Hardening](deploy/systemd/README.md#hardening)) |
+| `mail sending failed: Authentication failed: …` | the SMTP server rejected the login | check `senderEmail` and the password (many providers want a password of their own for programs). The values are stored already; start the service again to send the mail |
+| `mail sending failed: Failed to send email after … attempts: …` | the SMTP server is not reachable, or keeps answering with a temporary error | check `smtpServer`, `smtpPort`, `smtpSecurity` and the network, then start the service again |
+| `status=226/NAMESPACE` (in the journal, from systemd) | a folder the service may write to does not exist | `mkdir -p data log`, or generate the units again with `--write-path` for your folders |

@@ -229,6 +229,9 @@ failed. `log/gruenbeck_error.log` (relative to the repository) has every run: it
 the version, what it stored, whether the data mail was sent, and the warnings and errors (see
 [manually running](../../README.md#manually-running) in the main README).
 
+If the data mail does not arrive or a message is unclear, see
+[Troubleshooting](../../README.md#troubleshooting) in the main README.
+
 ## Cron (alternative)
 
 ```bash
