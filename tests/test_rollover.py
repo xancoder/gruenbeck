@@ -318,7 +318,7 @@ def test_foreign_file_is_not_appended_to(
     monkeypatch.setattr(rollover, "run", unexpected)
 
     assert rollover.main(["-c", str(config), "--output", str(output)]) == 1
-    assert "[-] not appending:" in capsys.readouterr().err
+    assert "gruenbeck-log-rollover: not appending: " in capsys.readouterr().err
     assert output.read_text() == "date,value\n2026-11-16,170\n"
 
 
@@ -332,47 +332,52 @@ def test_default_timeout_comes_from_gruenbeck(tmp_path: pathlib.Path) -> None:
     )
 
 
+INVALID = "gruenbeck-log-rollover: invalid configuration: "
+
+
 @pytest.mark.parametrize(
     ("config", "message"),
     [
-        (None, "[-] no configuration: [Errno 2] No such file or directory: "),
-        ({}, "[-] invalid configuration: no config parameter: 'softWaterSystem'"),
+        (None, "gruenbeck-log-rollover: no configuration: "),
+        (
+            {},
+            INVALID + "no config parameter: 'softWaterSystem'",
+        ),
         (
             {"softWaterSystem": "device.lan"},
-            "[-] invalid configuration: invalid config parameter softWaterSystem 'device.lan':"
-            " expected an object",
+            INVALID + "invalid config parameter softWaterSystem 'device.lan': expected an object",
         ),
         (
             {"softWaterSystem": {}},
-            "[-] invalid configuration: no config parameter: 'softWaterSystem.host'",
+            INVALID + "no config parameter: 'softWaterSystem.host'",
         ),
         (
             {"softWaterSystem": {"host": ["a"]}},
-            "[-] invalid configuration: invalid config parameter softWaterSystem.host ['a']:"
+            INVALID + "invalid config parameter softWaterSystem.host ['a']:"
             " expected a non-empty text",
         ),
         (
             {"softWaterSystem": {"host": "http://192.168.1.20"}},
-            "[-] invalid configuration: invalid config parameter softWaterSystem.host"
+            INVALID + "invalid config parameter softWaterSystem.host"
             " 'http://192.168.1.20': expected a host name or IP address, optionally with"
             " ':<port>', without 'http://' and without a path",
         ),
         (
             {"softWaterSystem": {"host": "h", "timeout": 0}},
-            "[-] invalid configuration: invalid config parameter softWaterSystem.timeout 0:"
+            INVALID + "invalid config parameter softWaterSystem.timeout 0:"
             " must be a number greater than 0",
         ),
         (
             {"softWaterSystem": {"host": "h", "timeout": "x"}},
-            "[-] invalid configuration: invalid config parameter softWaterSystem.timeout 'x':"
+            INVALID + "invalid config parameter softWaterSystem.timeout 'x':"
             " could not convert string to float: 'x'",
         ),
         (
             {"softWaterSystem": {"timeout": 0}},
-            "[-] invalid configuration: no config parameter: 'softWaterSystem.host';"
+            INVALID + "no config parameter: 'softWaterSystem.host';"
             " invalid config parameter softWaterSystem.timeout 0: must be a number greater than 0",
         ),
-        ([], "[-] invalid configuration: configuration file "),
+        ([], INVALID + "configuration file "),
     ],
 )
 def test_invalid_configuration_exits_with_1(
@@ -415,7 +420,7 @@ def test_unreadable_configuration_file_exits_with_1(
     assert rollover.main(["-c", str(path)]) == 1
 
     captured = capsys.readouterr()
-    assert captured.err == f"[-] invalid configuration: {message}\n"
+    assert captured.err == f"gruenbeck-log-rollover: invalid configuration: {message}\n"
     assert captured.out == ""
 
 
@@ -439,3 +444,18 @@ def test_clock_parameter_is_the_one_of_the_data_collector() -> None:
 def test_interval_and_hours_must_be_positive(option: str, value: str) -> None:
     with pytest.raises(SystemExit):
         rollover.parse_args([option, value])
+
+
+def test_a_warning_of_a_module_names_the_command(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config_file = tmp_path / "config.json"
+    config_file.write_text(json.dumps({"softWaterSystem": {"host": "h", "colour": "blue"}}))
+    monkeypatch.setattr(rollover, "run", lambda *args, **kwargs: 0)
+
+    assert rollover.main(["-c", str(config_file), "--output", str(tmp_path / "r.csv")]) == 0
+
+    assert capsys.readouterr().err == (
+        "gruenbeck-log-rollover: warning: unknown config parameter 'softWaterSystem.colour'"
+        " is ignored\n"
+    )

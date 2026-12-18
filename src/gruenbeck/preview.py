@@ -3,8 +3,9 @@ Preview the data mail without asking the device.
 
 Read-only tool: it builds the data mail (text, HTML, CSV files) from the yearly files in the
 data folder, exactly as the data collector does after a run, but does not request the device
-and does not change a file in the data folder. By default it only reports what was built.
-Warnings of the statistics go to stderr.
+and does not change a file in the data folder. By default it only reports what was built
+(lines "[*] ..." on stdout). Errors go to stderr as "gruenbeck-preview-mail: <message>",
+warnings (e.g. of the statistics) as "gruenbeck-preview-mail: warning: <message>".
 
 Options:
 
@@ -30,15 +31,17 @@ configuration, the data folder, the output folder or the sending.
 import argparse
 import dataclasses
 import datetime
+import functools
 import pathlib
-import sys
 
 import gruenbeck.collector
 import gruenbeck.config
 import gruenbeck.errors
 import gruenbeck.mail
+import gruenbeck.messages
 import gruenbeck.version
 
+PROG = "gruenbeck-preview-mail"
 TEXT_FILE = "data-mail.txt"
 HTML_FILE = "data-mail.html"
 SUBJECT_PREFIX = "[preview] "
@@ -67,7 +70,7 @@ def address_of(text: str) -> str:
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="build the data mail from the stored data without asking the device"
+        prog=PROG, description="build the data mail from the stored data without asking the device"
     )
     gruenbeck.config.add_config_file_option(parser)
     gruenbeck.version.add_version_option(parser)
@@ -150,7 +153,18 @@ def send_preview(
 
 
 def main(argv: list[str] | None = None) -> int:
+    """
+    command gruenbeck-preview-mail
+    :return: exit code (the console script passes it to sys.exit)
+    """
     args = parse_args(argv)
+    with gruenbeck.messages.log_to_stderr(PROG):
+        return preview(args)
+
+
+def preview(args: argparse.Namespace) -> int:
+    """build the mail, then write and send it as the options ask; the exit code"""
+    error = functools.partial(gruenbeck.messages.print_error, PROG)
     today = args.today or local_today()
 
     try:
@@ -158,36 +172,38 @@ def main(argv: list[str] | None = None) -> int:
         config = gruenbeck.config.load_configuration(
             args.config_file, password_required=args.send_to is not None
         )
-    except FileNotFoundError as err:
-        print(f"[-] no configuration: {err}", file=sys.stderr)
+    except FileNotFoundError:
+        error(gruenbeck.config.missing_config_file_text(args.config_file))
         return 1
     except gruenbeck.config.ConfigurationError as err:
-        print(f"[-] invalid configuration: {err}", file=sys.stderr)
+        error(f"invalid configuration: {err}")
         return 1
 
     try:
         data_mail = gruenbeck.collector.compose_data_mail(config, config.data_path, today)
     except gruenbeck.errors.GruenbeckError as err:
-        print(f"[-] {err}", file=sys.stderr)
+        error(err)
         return 1
     for line in describe(data_mail, today, config.data_path):
         print(line, flush=True)
 
     if args.output_dir is not None:
         if data_mail.html is None:
-            print(f"[!] no HTML part was made: {HTML_FILE} is not written", file=sys.stderr)
+            gruenbeck.messages.print_warning(
+                PROG, f"no HTML part was made: {HTML_FILE} is not written"
+            )
         try:
             for path in write_output(args.output_dir, data_mail):
                 print(f"[*] wrote {path}", flush=True)
         except OSError as err:
-            print(f"[-] cannot write the mail into {args.output_dir}: {err}", file=sys.stderr)
+            error(f"cannot write the mail into {args.output_dir}: {err}")
             return 1
 
     if args.send_to is not None:
         try:
             subject = send_preview(config.mail, data_mail, args.send_to)
         except gruenbeck.errors.GruenbeckError as err:
-            print(f"[-] sending the mail failed: {err}", file=sys.stderr)
+            error(f"sending the mail failed: {err}")
             return 1
         print(f"[*] sent to {args.send_to}: {subject}", flush=True)
     return 0

@@ -12,6 +12,7 @@ This file is about working on the project: layout, tests, checks, continuous int
 |------|---------|
 | `src/gruenbeck/cli.py` | the commands `gruenbeck-collect` and `gruenbeck-analyse`: options, logging, error mail and exit code |
 | `src/gruenbeck/errors.py` | `GruenbeckError`, the common base class of the expected errors of a run; the subclasses live in the modules that raise them |
+| `src/gruenbeck/messages.py` | the form of the messages on stderr (`<command>: <message>`), also for the warnings the modules log, for the commands that do not log to a file |
 | `src/gruenbeck/collector.py` | the run of the data collector: request the device, store the new values, compose and send the data mail |
 | `src/gruenbeck/config.py` | reading the configuration file |
 | `src/gruenbeck/device.py` | web server of the soft water system: request, meaning of the values |

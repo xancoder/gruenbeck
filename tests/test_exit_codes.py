@@ -153,7 +153,8 @@ def test_missing_configuration_exits_with_1_without_mail(
     assert cli.collect(["-c", str(tmp_path / "missing.json"), "-e", str(tmp_path / "e.log")]) == 1
 
     assert mails == []
-    assert "no configuration: [Errno 2]" in (tmp_path / "e.log").read_text()
+    log = (tmp_path / "e.log").read_text()
+    assert f"ERROR - no configuration: {tmp_path / 'missing.json'} not found; " in log
 
 
 def test_unreadable_configuration_exits_with_1_and_is_logged_without_mail(
@@ -566,19 +567,15 @@ def test_errors_of_the_package_have_a_common_base_class() -> None:
 
 
 @pytest.mark.parametrize(
-    ("error", "message"),
+    "error",
     [
-        (FileNotFoundError(2, "No such file or directory", "c.json"), "no configuration: "),
-        (config.ConfigurationError(["no config parameter: 'dataPath'"]), ""),
-        (analysis.AnalysisError("no data files 'p_<year>.csv' in /data"), ""),
+        config.ConfigurationError(["no config parameter: 'dataPath'"]),
+        analysis.AnalysisError("no data files 'p_<year>.csv' in /data"),
     ],
-    ids=lambda value: type(value).__name__ if isinstance(value, Exception) else repr(value),
+    ids=lambda error: type(error).__name__,
 )
 def test_analyse_exits_with_1_and_the_message(
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-    error: Exception,
-    message: str,
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], error: Exception
 ) -> None:
     def fail(config_file: object) -> typing.NoReturn:
         raise error
@@ -587,7 +584,38 @@ def test_analyse_exits_with_1_and_the_message(
 
     assert cli.analyse(["-c", "c.json"]) == 1
 
-    assert capsys.readouterr().err == f"gruenbeck-analyse: {message}{error}\n"
+    assert capsys.readouterr().err == f"gruenbeck-analyse: {error}\n"
+
+
+def test_analyse_names_a_missing_configuration_file(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def fail(config_file: object) -> typing.NoReturn:
+        raise FileNotFoundError(2, "No such file or directory", "c.json")
+
+    monkeypatch.setattr(analysis, "main", fail)
+
+    assert cli.analyse(["-c", "c.json"]) == 1
+
+    assert capsys.readouterr().err == (
+        "gruenbeck-analyse: no configuration: c.json not found (relative to the working"
+        f" directory {pathlib.Path.cwd()}); use --config-file / -c or set GRUENBECK_CONFIG\n"
+    )
+
+
+def test_analyse_names_the_command_in_a_warning_of_a_module(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def warn(config_file: object) -> None:
+        logging.getLogger("gruenbeck.config").warning("unknown config parameter 'x' is ignored")
+
+    monkeypatch.setattr(analysis, "main", warn)
+
+    assert cli.analyse(["-c", "c.json"]) == 0
+
+    assert capsys.readouterr().err == (
+        "gruenbeck-analyse: warning: unknown config parameter 'x' is ignored\n"
+    )
 
 
 def test_analyse_exits_with_0(monkeypatch: pytest.MonkeyPatch) -> None:

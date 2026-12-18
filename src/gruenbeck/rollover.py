@@ -25,21 +25,24 @@ or as a transient user unit (needs "loginctl enable-linger" to survive logout):
         "$PWD/.venv/bin/gruenbeck-log-rollover"
 
 Stop it with Ctrl+C, "kill <pid>" or "systemctl --user stop gruenbeck-rollover".
-The result is in ./log/device_rollover.csv.
+The result is in ./log/device_rollover.csv. Progress lines "[*] ..." and the rows go to
+stdout; errors that end the script go to stderr as "gruenbeck-log-rollover: <message>",
+warnings (e.g. of the configuration) as "gruenbeck-log-rollover: warning: <message>".
 """
 
 import argparse
 import csv
 import datetime
 import pathlib
-import sys
 import time
 import typing
 
 import gruenbeck.config
 import gruenbeck.device
+import gruenbeck.messages
 import gruenbeck.version
 
+PROG = "gruenbeck-log-rollover"
 CLOCK_PARAMETER = gruenbeck.device.DEVICE_CLOCK_PARAMETER
 VALUE_PARAMETERS = ("D_Y_2_1", "D_Y_2_2", "D_Y_2_3")
 # the rollover is detected on these values (the first two are enough and keep
@@ -199,7 +202,7 @@ def positive_float(text: str) -> float:
 
 def parse_args(argv: typing.Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="log the daily rollover of the consumption values (read-only)"
+        prog=PROG, description="log the daily rollover of the consumption values (read-only)"
     )
     gruenbeck.config.add_config_file_option(parser)
     gruenbeck.version.add_version_option(parser)
@@ -236,20 +239,32 @@ def read_device_config(config_file: str) -> tuple[str, float]:
 
 
 def main(argv: typing.Sequence[str] | None = None) -> int:
+    """
+    command gruenbeck-log-rollover
+    :return: exit code (the console script passes it to sys.exit)
+    """
     args = parse_args(argv)
+    with gruenbeck.messages.log_to_stderr(PROG):
+        return log_rollover(args)
+
+
+def log_rollover(args: argparse.Namespace) -> int:
+    """poll the device as the options ask; the exit code"""
     try:
         host, timeout = read_device_config(args.config_file)
-    except FileNotFoundError as err:
-        print(f"[-] no configuration: {err}", file=sys.stderr)
+    except FileNotFoundError:
+        gruenbeck.messages.print_error(
+            PROG, gruenbeck.config.missing_config_file_text(args.config_file)
+        )
         return 1
     except gruenbeck.config.ConfigurationError as err:
-        print(f"[-] invalid configuration: {err}", file=sys.stderr)
+        gruenbeck.messages.print_error(PROG, f"invalid configuration: {err}")
         return 1
 
     try:
         previous_row = last_complete_row(args.output)
     except ValueError as err:
-        print(f"[-] not appending: {err}", file=sys.stderr)
+        gruenbeck.messages.print_error(PROG, f"not appending: {err}")
         return 1
 
     print(

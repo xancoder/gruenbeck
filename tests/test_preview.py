@@ -252,7 +252,10 @@ def test_data_mail_without_html_writes_the_text_only(
     assert [path.name for path in (tmp_path / "out").iterdir()] == ["data-mail.txt"]
     captured = capsys.readouterr()
     assert "[*] html: none" in captured.out
-    assert "[!] no HTML part was made: data-mail.html is not written" in captured.err
+    assert (
+        "gruenbeck-preview-mail: warning: no HTML part was made: data-mail.html is not written"
+        in captured.err
+    )
 
 
 def test_failed_statistics_show_up_as_in_the_data_mail(
@@ -296,7 +299,7 @@ def test_missing_configuration_file_exits_with_1(
 ) -> None:
     assert preview.main(["-c", str(tmp_path / "missing.json")]) == 1
 
-    assert "[-] no configuration: " in capsys.readouterr().err
+    assert "gruenbeck-preview-mail: no configuration: " in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(
@@ -320,7 +323,7 @@ def test_invalid_configuration_exits_with_1(
 
     assert preview.main(["-c", str(config_file), "--output-dir", str(tmp_path / "out")]) == 1
 
-    assert "[-] invalid configuration: " in capsys.readouterr().err
+    assert "gruenbeck-preview-mail: invalid configuration: " in capsys.readouterr().err
     assert not (tmp_path / "out").exists()
     assert smtp.connections == []
 
@@ -363,7 +366,7 @@ def test_send_to_needs_the_password(
     assert run(open_config, "--send-to", "me@example.com") == 1
 
     err = capsys.readouterr().err
-    assert "[-] invalid configuration: no SMTP password: " in err
+    assert "gruenbeck-preview-mail: invalid configuration: no SMTP password: " in err
     assert smtp.connections == []
 
 
@@ -375,7 +378,7 @@ def test_unreadable_configuration_file_exits_with_1(
     assert preview.main(["-c", str(path)]) == 1
 
     captured = capsys.readouterr()
-    assert captured.err == f"[-] invalid configuration: {message}\n"
+    assert captured.err == f"gruenbeck-preview-mail: invalid configuration: {message}\n"
     assert captured.out == ""
 
 
@@ -387,7 +390,7 @@ def test_configuration_file_without_a_json_object_exits_with_1(
 
     assert preview.main(["-c", str(config_file)]) == 1
 
-    assert "[-] invalid configuration: " in capsys.readouterr().err
+    assert "gruenbeck-preview-mail: invalid configuration: " in capsys.readouterr().err
 
 
 def test_missing_data_folder_exits_with_1_and_is_not_created(
@@ -397,7 +400,10 @@ def test_missing_data_folder_exits_with_1_and_is_not_created(
 
     assert run(loaded_config, "--output-dir", str(tmp_path / "out")) == 1
 
-    assert "[-] data folder does not exist or is not a directory: " in capsys.readouterr().err
+    assert (
+        "gruenbeck-preview-mail: data folder does not exist or is not a directory: "
+        in capsys.readouterr().err
+    )
     assert not loaded_config.data_path.exists()
     assert not (tmp_path / "out").exists()
 
@@ -410,7 +416,9 @@ def test_failed_sending_exits_with_1(
     assert run(stored, "--send-to", "me@example.org") == 1
 
     captured = capsys.readouterr()
-    assert "[-] sending the mail failed: Authentication failed: " in captured.err
+    assert (
+        "gruenbeck-preview-mail: sending the mail failed: Authentication failed: " in captured.err
+    )
     assert "[*] sent to" not in captured.out
 
 
@@ -419,7 +427,10 @@ def test_invalid_address_exits_with_1(
 ) -> None:
     assert run(stored, "--send-to", "me@example.org\nBcc: other@example.org") == 1
 
-    assert "[-] sending the mail failed: Cannot build the email: " in capsys.readouterr().err
+    assert (
+        "gruenbeck-preview-mail: sending the mail failed: Cannot build the email: "
+        in capsys.readouterr().err
+    )
     assert smtp.connections == []
 
 
@@ -431,7 +442,9 @@ def test_output_dir_that_is_a_file_exits_with_1(
 
     assert run(stored, "--output-dir", str(blocker)) == 1
 
-    assert f"[-] cannot write the mail into {blocker}: " in capsys.readouterr().err
+    assert (
+        f"gruenbeck-preview-mail: cannot write the mail into {blocker}: " in capsys.readouterr().err
+    )
     assert blocker.read_text(encoding="utf-8") == "not a folder"
 
 
@@ -450,3 +463,19 @@ def test_invalid_options_are_a_usage_error(options: list[str]) -> None:
         preview.main(options)
 
     assert exit_info.value.code == 2
+
+
+def test_a_warning_of_a_module_names_the_command(
+    write_config: collections.abc.Callable[..., pathlib.Path],
+    config_data: dict[str, typing.Any],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    config_data["colour"] = "blue"
+    pathlib.Path(config_data["dataPath"]).mkdir()
+
+    assert preview.main(["-c", str(write_config(config_data))]) == 0
+
+    assert (
+        "gruenbeck-preview-mail: warning: unknown config parameter 'colour' is ignored\n"
+        in capsys.readouterr().err
+    )

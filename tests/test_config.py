@@ -1069,3 +1069,47 @@ def test_load_soft_water_system_without_file_raises_file_not_found_error(
 ) -> None:
     with pytest.raises(FileNotFoundError):
         configuration.load_soft_water_system(tmp_path / "missing.json")
+
+
+# --- the message for a missing configuration file (P017-S8) -----------------------------------
+
+
+@pytest.mark.parametrize(
+    ("environment", "path", "where", "remedy"),
+    [
+        (None, "src/config.json", " (relative to the working directory {cwd})", "default"),
+        (None, "/etc/gruenbeck.json", "", "default"),
+        (
+            "other.json",
+            "other.json",
+            " (from GRUENBECK_CONFIG, relative to the working directory {cwd})",
+            "environment",
+        ),
+        ("/etc/gruenbeck.json", "/etc/gruenbeck.json", " (from GRUENBECK_CONFIG)", "environment"),
+        # --config-file names another file than the variable
+        ("/etc/gruenbeck.json", "/srv/c.json", "", "default"),
+        # an empty variable is not used (see default_config_file)
+        ("", "c.json", " (relative to the working directory {cwd})", "default"),
+    ],
+)
+def test_missing_config_file_text(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pathlib.Path,
+    environment: str | None,
+    path: str,
+    where: str,
+    remedy: str,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    if environment is not None:
+        monkeypatch.setenv("GRUENBECK_CONFIG", environment)
+    remedies = {
+        "default": "use --config-file / -c or set GRUENBECK_CONFIG",
+        "environment": "correct GRUENBECK_CONFIG or use --config-file / -c",
+    }
+
+    text = configuration.missing_config_file_text(path)
+
+    assert text == (
+        f"no configuration: {path} not found{where.format(cwd=tmp_path)}; {remedies[remedy]}"
+    )

@@ -183,7 +183,11 @@ def test_missing_configuration_exits_with_1_without_mail(
     assert cli.main(str(config_file)) == 1
 
     assert logs()[1:] == [
-        ("ERROR", f"no configuration: [Errno 2] No such file or directory: '{config_file}'")
+        (
+            "ERROR",
+            f"no configuration: {config_file} not found; use --config-file / -c or set"
+            " GRUENBECK_CONFIG",
+        )
     ]
     assert mails == []
 

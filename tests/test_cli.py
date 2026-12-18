@@ -96,7 +96,10 @@ def test_defaults_are_relative_to_the_working_directory(tmp_path: pathlib.Path) 
     assert result.returncode == 1
     log = (tmp_path / "log" / "gruenbeck_error.log").read_text()
     # default ./src/config.json, normalized by pathlib
-    error = "ERROR - no configuration: [Errno 2] No such file or directory: 'src/config.json'"
+    error = (
+        "ERROR - no configuration: src/config.json not found (relative to the working directory"
+        f" {tmp_path}); use --config-file / -c or set GRUENBECK_CONFIG"
+    )
     assert error in log
     # without -l stderr (the journal of the service) has only the error, the file also the start
     assert " - INFO - run script: " in log
@@ -112,9 +115,70 @@ def test_missing_log_folder_fails_before_the_run(tmp_path: pathlib.Path) -> None
     # up to P006-S4 a traceback
     assert result.stderr == (
         "gruenbeck-collect: cannot open the log file: [Errno 2] No such file or directory:"
-        f" '{tmp_path / 'log' / 'gruenbeck_error.log'}'\n"
+        f" '{tmp_path / 'log' / 'gruenbeck_error.log'}'; ./log/gruenbeck_error.log is relative"
+        f" to the working directory {tmp_path}: run from the repository root or use"
+        " --log-error / -e\n"
     )
     assert not (tmp_path / "log").exists()
+
+
+@pytest.mark.parametrize("relative", [True, False], ids=["relative", "absolute"])
+def test_log_file_error_names_the_working_directory_only_for_a_relative_path(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    relative: bool,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    log_file = "missing/e.log" if relative else str(tmp_path / "missing" / "e.log")
+
+    assert cli.collect(["--log-error", log_file]) == 1
+
+    err = capsys.readouterr().err
+    assert err.startswith("gruenbeck-collect: cannot open the log file: ")
+    hint = f"; missing/e.log is relative to the working directory {tmp_path}: run from"
+    assert (hint in err) == relative
+    assert ("working directory" in err) == relative
+
+
+COMMANDS = (
+    "gruenbeck-collect",
+    "gruenbeck-analyse",
+    "gruenbeck-preview-mail",
+    "gruenbeck-log-rollover",
+)
+
+
+@pytest.mark.parametrize("command", COMMANDS)
+@pytest.mark.parametrize("from_environment", [False, True], ids=["default", "environment"])
+def test_every_command_says_where_it_looked_for_the_configuration(
+    command: str, from_environment: bool, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if command == "gruenbeck-analyse":
+        # without the extra the command stops before it reads the configuration
+        pytest.importorskip("pandas")
+        pytest.importorskip("matplotlib")
+    (tmp_path / "log").mkdir()  # of gruenbeck-collect
+    if from_environment:
+        monkeypatch.setenv("GRUENBECK_CONFIG", "elsewhere.json")
+        expected = (
+            "no configuration: elsewhere.json not found (from GRUENBECK_CONFIG, relative to the"
+            f" working directory {tmp_path}); correct GRUENBECK_CONFIG or use --config-file / -c"
+        )
+    else:
+        expected = (
+            "no configuration: src/config.json not found (relative to the working directory"
+            f" {tmp_path}); use --config-file / -c or set GRUENBECK_CONFIG"
+        )
+
+    result = run_command(command, tmp_path)
+
+    assert result.returncode == 1
+    (line,) = result.stderr.splitlines()
+    if command == "gruenbeck-collect":
+        assert line.endswith(f" - gruenbeck.cli - ERROR - {expected}")
+    else:
+        assert line == f"{command}: {expected}"
 
 
 @pytest.fixture

@@ -9,11 +9,12 @@ the logging handlers. The run of the data collector is in gruenbeck.collector.
 import argparse
 import logging.handlers
 import os
+import pathlib
 import sys
 import traceback
 from collections.abc import Sequence
 
-from gruenbeck import analysis, collector, errors, mail, version
+from gruenbeck import analysis, collector, errors, mail, messages, version
 from gruenbeck import config as configuration
 
 # the handlers of setup_logging() sit on the logger of the package, so they also get the
@@ -69,10 +70,10 @@ def main(config_file: str | os.PathLike[str]) -> int:
 
     try:
         config = configuration.load_configuration(config_file)
-    except FileNotFoundError as err:
+    except FileNotFoundError:
         # TRY400 here and below: an expected error that its message describes completely; the
         # traceback is logged only for an unexpected exception (see report_error)
-        logger.error("no configuration: %s", err)  # noqa: TRY400
+        logger.error("%s", configuration.missing_config_file_text(config_file))  # noqa: TRY400
         return 1
     except configuration.ConfigurationError as err:
         # an error mail is only possible if the mail section is valid
@@ -121,8 +122,8 @@ def dry_run(config_file: str | os.PathLike[str]) -> int:
 
     try:
         config = configuration.load_configuration(config_file, password_required=False)
-    except FileNotFoundError as err:
-        logger.error("no configuration: %s", err)  # noqa: TRY400
+    except FileNotFoundError:
+        logger.error("%s", configuration.missing_config_file_text(config_file))  # noqa: TRY400
         return 1
     except configuration.ConfigurationError as err:
         logger.error("%s", err)  # noqa: TRY400
@@ -208,12 +209,23 @@ def collect(argv: Sequence[str] | None = None) -> int:
         setup_logging(args.log_console, None if args.dry_run else args.log_error)
     except OSError as err:
         # before the configuration is read: no log file and no error mail
-        print(f"{parser.prog}: cannot open the log file: {err}", file=sys.stderr)
+        messages.print_error(parser.prog, log_file_error_text(err, args.log_error))
         return 1
 
     if args.dry_run:
         return dry_run(args.config_file)
     return main(args.config_file)
+
+
+def log_file_error_text(err: OSError, log_file: str) -> str:
+    """why the log file cannot be opened, with the working directory if its path is relative"""
+    text = f"cannot open the log file: {err}"
+    if pathlib.Path(log_file).is_absolute():
+        return text
+    return (
+        f"{text}; {log_file} is relative to the working directory {pathlib.Path.cwd()}: run from"
+        " the repository root or use --log-error / -e"
+    )
 
 
 def analyse(argv: Sequence[str] | None = None) -> int:
@@ -229,12 +241,15 @@ def analyse(argv: Sequence[str] | None = None) -> int:
     version.add_version_option(parser)
     args = parser.parse_args(argv)
 
-    try:
-        analysis.main(args.config_file)
-    except FileNotFoundError as err:
-        print(f"{parser.prog}: no configuration: {err}", file=sys.stderr)
-        return 1
-    except errors.GruenbeckError as err:
-        print(f"{parser.prog}: {err}", file=sys.stderr)
-        return 1
+    with messages.log_to_stderr(parser.prog):
+        try:
+            analysis.main(args.config_file)
+        except FileNotFoundError:
+            messages.print_error(
+                parser.prog, configuration.missing_config_file_text(args.config_file)
+            )
+            return 1
+        except errors.GruenbeckError as err:
+            messages.print_error(parser.prog, err)
+            return 1
     return 0

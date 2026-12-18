@@ -55,7 +55,7 @@ The data collector and the analysis check the whole file when they start: every 
 |-----|---------|
 | `dataPath` | folder of the yearly data files; created if it does not exist (its parent folder must exist) |
 
-A relative path starts at the folder of the configuration file, not at the current directory: in `src/config.json`, `"../data"` is the folder `data/` of the repository. Only the default of `--config-file` (`./src/config.json` unless `GRUENBECK_CONFIG` is set) and of `--log-error` (`./log/gruenbeck_error.log`) are relative to the current directory.
+A relative path starts at the folder of the configuration file, not at the current directory: in `src/config.json`, `"../data"` is the folder `data/` of the repository. Only the default of `--config-file` (`./src/config.json` unless `GRUENBECK_CONFIG` is set) and of `--log-error` (`./log/gruenbeck_error.log`) are relative to the current directory. A command that does not find its configuration file says which path it looked for, the working directory if the path is relative, and how to name another file, e.g. `no configuration: src/config.json not found (relative to the working directory /home/pi); use --config-file / -c or set GRUENBECK_CONFIG`.
 
 #### mail settings
 
@@ -154,6 +154,8 @@ Before it writes anything, the data collector reads every yearly file it needs. 
 ```
 
 Scheduled runs call the same command of the virtual environment, so uv is not needed at run time.
+
+`gruenbeck-collect` reports through its logging (the table below). The other commands, `gruenbeck-analyse`, `gruenbeck-preview-mail` and `gruenbeck-log-rollover`, write an error to stderr as `<command>: <message>` and a warning as `<command>: warning: <message>`. Without a log file the data collector does not start; if the path of the log file is relative, the message names the working directory, so run it from the repository root or pass `--log-error` / `-e`.
 
 The data collector logs to two places:
 
@@ -310,7 +312,7 @@ The data is stored before the mail is made, so the mail goes out whatever happen
 | `--output-dir DIR` | write `data-mail.txt` and `data-mail.html` into `DIR` (created if missing); open the HTML in a browser. Without it nothing is written, the command only reports what it built (subject, lines of text, size of the HTML, attachments) |
 | `--send-to ADDRESS` | send the mail like the data mail, with the CSV files, but to this address only and with the prefix `[preview] ` before the subject of the data mail (`[preview] [data collector] - gruenbeck - week 47/2026: 707 l`; sender and server from the `mail` section). Without it nothing is sent |
 
-Warnings of the statistics go to stderr. An error in the configuration, the data folder, the output folder or the sending ends with a message on stderr and exit code `1`.
+Warnings (e.g. of the statistics) go to stderr as `gruenbeck-preview-mail: warning: <message>`. An error in the configuration, the data folder, the output folder or the sending ends with `gruenbeck-preview-mail: <message>` on stderr and exit code `1`.
 
 ### analysis
 

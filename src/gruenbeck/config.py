@@ -174,6 +174,27 @@ def default_config_file() -> str:
     return os.environ.get(CONFIG_FILE_ENV) or DEFAULT_CONFIG_FILE
 
 
+def missing_config_file_text(config_file: str | os.PathLike[str]) -> str:
+    """
+    the message of every command whose configuration file does not exist: the path, where it
+    comes from if that is GRUENBECK_CONFIG, the working directory if the path is relative,
+    and how to name another file
+    """
+    path = pathlib.Path(config_file)
+    environment = os.environ.get(CONFIG_FILE_ENV)
+    from_environment = bool(environment) and pathlib.Path(str(environment)) == path
+    where = [f"from {CONFIG_FILE_ENV}"] if from_environment else []
+    if not path.is_absolute():
+        where.append(f"relative to the working directory {pathlib.Path.cwd()}")
+    found = f" ({', '.join(where)})" if where else ""
+    remedy = (
+        f"correct {CONFIG_FILE_ENV} or use --config-file / -c"
+        if from_environment
+        else f"use --config-file / -c or set {CONFIG_FILE_ENV}"
+    )
+    return f"no configuration: {path} not found{found}; {remedy}"
+
+
 def add_config_file_option(parser: argparse.ArgumentParser) -> None:
     """add --config-file / -c with the default of default_config_file() to a command"""
     parser.add_argument(
