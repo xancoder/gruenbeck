@@ -30,7 +30,8 @@ ERROR_MAIL_SUBJECT = "gruenbeck data collector failure"
 
 
 def setup_logging(
-    log_console: bool = False, log_file: str | os.PathLike[str] = "./log/gruenbeck_error.log"
+    log_console: bool = False,
+    log_file: str | os.PathLike[str] | None = "./log/gruenbeck_error.log",
 ) -> list[logging.Handler]:
     """
     attach the handlers to the logger of the package and let it pass INFO and above
@@ -39,17 +40,19 @@ def setup_logging(
       console, but its stderr is the journal, which shows why a run failed
     - the rotating file takes INFO and above, so it also tells that a run went well
     :param log_console: log INFO and above to the console (stderr), not only warnings and errors
-    :param log_file: path of the rotating log file
+    :param log_file: path of the rotating log file, None for no log file (dry run)
     :return: list of the added handlers
     :raises OSError: the log file cannot be opened (e.g. its folder is missing)
     """
-    log_rotate_file = logging.handlers.RotatingFileHandler(
-        f"{log_file}", maxBytes=8000000, backupCount=5
-    )
-    log_rotate_file.setLevel(logging.INFO)
     console = logging.StreamHandler()
     console.setLevel(logging.INFO if log_console else logging.WARNING)
-    handlers: list[logging.Handler] = [console, log_rotate_file]
+    handlers: list[logging.Handler] = [console]
+    if log_file is not None:
+        log_rotate_file = logging.handlers.RotatingFileHandler(
+            f"{log_file}", maxBytes=8000000, backupCount=5
+        )
+        log_rotate_file.setLevel(logging.INFO)
+        handlers.append(log_rotate_file)
     package_logger.setLevel(logging.INFO)
     for handler in handlers:
         handler.setFormatter(formatter)
@@ -107,6 +110,42 @@ def main(config_file: str | os.PathLike[str]) -> int:
     return 0
 
 
+def dry_run(config_file: str | os.PathLike[str]) -> int:
+    """
+    gruenbeck-collect --dry-run: print what a run would do, without writing or sending
+
+    Failures are only logged (no error mail).
+    :return: exit code, 0 if a run could collect and store the data, else 1
+    """
+    logger.info("dry run: %s, version %s", sys.argv[0], version.get_version())
+
+    try:
+        config = configuration.load_configuration(config_file, password_required=False)
+    except FileNotFoundError as err:
+        logger.error("no configuration: %s", err)  # noqa: TRY400
+        return 1
+    except configuration.ConfigurationError as err:
+        logger.error("%s", err)  # noqa: TRY400
+        return 1
+
+    try:
+        result = collector.compare_with_stored(config)
+    except errors.GruenbeckError as err:
+        logger.error("%s", err)  # noqa: TRY400
+        return 1
+    except Exception as err:
+        logger.exception("unexpected error: %s: %s", type(err).__name__, err)
+        return 1
+
+    for line in collector.describe_dry_run(result, config.data_file):
+        print(line)
+    sys.stdout.flush()  # before the reason on stderr
+    if result.failure is not None:
+        logger.error("%s", result.failure)
+        return 1
+    return 0
+
+
 def report_error(
     mail_settings: configuration.Mail | None,
     error_text: str,
@@ -157,15 +196,23 @@ def collect(argv: Sequence[str] | None = None) -> int:
         required=False,
         default="./log/gruenbeck_error.log",
     )
+    parser.add_argument(
+        "--dry-run",
+        help="ask the device and show what a run would store, without writing a file (no log"
+        " file either) and without sending a mail",
+        action="store_true",
+    )
     args = parser.parse_args(argv)
 
     try:
-        setup_logging(args.log_console, args.log_error)
+        setup_logging(args.log_console, None if args.dry_run else args.log_error)
     except OSError as err:
         # before the configuration is read: no log file and no error mail
         print(f"{parser.prog}: cannot open the log file: {err}", file=sys.stderr)
         return 1
 
+    if args.dry_run:
+        return dry_run(args.config_file)
     return main(args.config_file)
 
 

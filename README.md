@@ -174,6 +174,44 @@ A scheduled run (`ExecStart` of the unit has no `-l`) therefore shows why it fai
 
 The rows of the second line are those of the whole yearly file, the third line counts the days of the device that the run stored (14 with the 14 day memory of the device, minus the days before `dataFile.firstDate`). A run that fails has no `stored` line.
 
+#### dry run
+
+`--dry-run` shows what a run would do, for example after a change of the configuration, or before a run by hand when it is unclear whether the device has passed its daily rollover:
+
+```shell script
+./.venv/bin/gruenbeck-collect --dry-run
+```
+
+It asks the device and goes the same way as a run up to the point where a run writes: the configuration (the SMTP password is not needed), the device clock, the values of the device, `dataFile.firstDate`, the yearly files and the [comparison with the stored values](#scheduling). Nothing is written (no data file, no data folder, no log file: `--log-error` has no effect) and no mail is sent, also no error mail. The table goes to stdout, one row per day of the device:
+
+```text
+Dry run on 2026-11-23: nothing is written, no mail is sent.
+Data folder: /home/pi/gruenbeck-new/data
+
+Date        Device  Stored  Result
+2026-11-09     101     101  same
+2026-11-10      87      87  same
+...
+2026-11-16      92          new
+2026-11-17       -          no value
+...
+
+Salt supply for 99 days
+Next maintenance in 118 days
+
+A run would write 13 days (2026-11-09 to 2026-11-22), 6 of them new, into /home/pi/gruenbeck-new/data/gruenbeck_water_consumption_2026.csv.
+```
+
+| result | meaning |
+|--------|---------|
+| `new` | no value is stored for the day yet |
+| `same` | the stored value is the one of the device |
+| `differs` | the stored value is another one: a run would write nothing. A text in the file is shown in quotes, e.g. `'-'` |
+| `before firstDate` | the day is before `dataFile.firstDate`: a run does not write it |
+| `no value` | the device has no value (`-`): a run keeps what is stored |
+
+Warnings and errors go to stderr (with `-l` also info messages). The exit code is `0` if a run could collect and store the data, else `1` with the reason as error; then the last line is `A run would write nothing.`, or there is no table if a run would already fail before it has values to compare (device, data folder or a yearly file). The mail is not tried; to check it, see the [preview of the data mail](#preview-of-the-data-mail) with `--send-to`.
+
 ### data mail
 
 Every run ends with the data mail to the `recipients`: the subject is `mail.subject` with the last week and its total appended (see below), every CSV file directly in the data folder is attached (as `text/csv`, byte for byte as on disk, so a mail program can offer a spreadsheet app to open it; with all yearly files the mail is also a weekly backup outside of the machine), and the mail holds the statistics of the stored consumption as text and as HTML. They are calculated after the yearly files have been written, so they include the values of the run. All figures are whole liters.
@@ -294,4 +332,4 @@ The script should run once a week. Three ways are described in [deploy/systemd/R
 
 NOTE: The data collector stores the value of `D_Y_2_n` under today minus n days, so the run has to take place after the daily rollover of the soft water system, when `D_Y_2_1` is the consumption of the day before. The rollover does not follow the device clock: this device moves its values on every day at about 10:05, before and after its clock was set on 2026-11-19 (measured with `gruenbeck-log-rollover`). A value therefore covers the 24 hours from one rollover to the next and is stored under the day it starts. The weekly run (Monday 16:00) is well after the rollover and is based on the 14-day memory of the soft water system.
 
-Before it writes anything, the data collector compares the new values with the days that are stored already (7 days for weekly runs); values of past days do not change on the device. If they differ, it writes nothing and fails with an error mail and exit code 1. If every new value equals the stored value of the day before, the run was probably before the rollover, for example a missed run that the systemd timer makes up (`Persistent=true`) in the morning; run it again later. A run before the rollover is not detected when there is no stored day to compare with (the first run, or after a pause of more than 14 days). The data collector also reads the device clock (`D_C_4_2`) and logs a warning in `log/gruenbeck_error.log` if it is missing, invalid or more than 15 minutes off; it is unknown whether the device switches to daylight saving time by itself.
+Before it writes anything, the data collector compares the new values with the days that are stored already (7 days for weekly runs); values of past days do not change on the device. If they differ, it writes nothing and fails with an error mail and exit code 1. If every new value equals the stored value of the day before, the run was probably before the rollover, for example a missed run that the systemd timer makes up (`Persistent=true`) in the morning; run it again later (`--dry-run` tells whether it would succeed now). A run before the rollover is not detected when there is no stored day to compare with (the first run, or after a pause of more than 14 days). The data collector also reads the device clock (`D_C_4_2`) and logs a warning in `log/gruenbeck_error.log` if it is missing, invalid or more than 15 minutes off; it is unknown whether the device switches to daylight saving time by itself.

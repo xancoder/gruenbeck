@@ -85,6 +85,7 @@ def test_help_lists_the_options(tmp_path: pathlib.Path) -> None:
     ):
         assert re.search(rf"{long_option}\b.*, {short_option}\b", result.stdout), long_option
         assert text in result.stdout
+    assert "--dry-run" in result.stdout
 
 
 def test_defaults_are_relative_to_the_working_directory(tmp_path: pathlib.Path) -> None:
