@@ -4,7 +4,7 @@ import datetime
 
 import pytest
 
-from gruenbeck import report, report_sections
+from gruenbeck import device, report, report_sections
 
 D = datetime.date
 Stored = dict[datetime.date, int | str]
@@ -414,3 +414,59 @@ def test_legend_says_why_years_are_left_out_only_if_a_table_leaves_some_out() ->
     for found in (all_shown, too_few):
         assert [section.omitted for section in found] == [0] * len(found)
         assert not any("not shown" in line for line in report_sections.legend(found))
+
+
+# --- the block "Device" (P017-S6) -------------------------------------------------------------
+
+
+def test_device_block_names_salt_and_maintenance_without_a_warning() -> None:
+    found = report_sections.device_section(device.DeviceStatus(99, 118))
+
+    assert found.lines == ("Salt supply for 99 days", "Next maintenance in 118 days")
+    assert found.warnings == ()
+    assert found.subject == ()
+
+
+@pytest.mark.parametrize(
+    ("salt", "maintenance", "subject"),
+    [
+        (15, 15, ()),
+        (14, 15, ("salt for 14 days",)),
+        (15, 14, ("maintenance in 14 days",)),
+        (0, 1, ("salt for 0 days", "maintenance in 1 day")),
+    ],
+)
+def test_a_value_of_at_most_14_days_is_a_warning_and_part_of_the_subject(
+    salt: int, maintenance: int, subject: tuple[str, ...]
+) -> None:
+    found = report_sections.device_section(device.DeviceStatus(salt, maintenance))
+
+    assert found.subject == subject
+    assert len(found.warnings) == len(subject)
+
+
+def test_device_warnings_are_sentences() -> None:
+    found = report_sections.device_section(device.DeviceStatus(9, 1))
+
+    assert found.warnings == (
+        "Warning: salt supply for 9 days only.",
+        "Warning: maintenance due in 1 day.",
+    )
+
+
+def test_unknown_values_are_named_in_the_block_and_warn_nothing() -> None:
+    found = report_sections.device_section(device.DeviceStatus(None, None))
+
+    assert found.lines == ("Salt supply: unknown", "Next maintenance: unknown")
+    assert found.warnings == ()
+    assert found.subject == ()
+
+
+def test_summary_has_the_warnings_of_the_device_only_if_it_was_asked() -> None:
+    stats = report.compute_report(week_stored(2026, *[80] * 7), D(2026, 11, 23))
+
+    assert report_sections.summary(stats).warnings == ()
+    assert report_sections.summary(stats, device.DeviceStatus(99, 118)).warnings == ()
+    assert report_sections.summary(stats, device.DeviceStatus(3, 118)).warnings == (
+        "Warning: salt supply for 3 days only.",
+    )

@@ -4,14 +4,16 @@ the sections of the data mail: what the text and the HTML part both show
 summary() is the head of the mail: the last week at a glance, with its deviation from the
 earlier years. sections() turns a Report into the parts below it (the week with every day,
 the tables of the periods with the same period of the earlier years and the deviation from
-them, the earlier years as a whole), with the notes and the legend. subject_suffix() is the
-week for the subject of the mail. The text (report_text) and the HTML (report_html) only
+them, the earlier years as a whole), with the notes and the legend. device_section() is the
+state of the device: the block "Device" and the warnings. subject_suffix() is the week for
+the subject of the mail. The text (report_text) and the HTML (report_html) only
 differ in how they draw them, so the contents exist once, here.
 """
 
 import collections.abc
 import dataclasses
 
+from gruenbeck.device import DeviceStatus
 from gruenbeck.report import (
     MAX_COMPARED_YEARS,
     MAX_INTERPOLATED_GAP,
@@ -20,6 +22,10 @@ from gruenbeck.report import (
     Report,
 )
 
+DEVICE_TITLE = "Device"
+# a value of the device at or below this is a warning at the top of the mail and in the subject
+SALT_WARNING_DAYS = 14
+MAINTENANCE_WARNING_DAYS = 14
 NO_EARLIER_YEAR_TEXT = "No earlier year has enough values for this period."
 NO_EARLIER_YEARS_TEXT = "No earlier year has enough values."
 OMITTED_YEARS_TEXT = "{count} earlier {years} not shown."
@@ -72,16 +78,55 @@ class Summary:
         are several); a line that cannot be calculated is left out
     :param note: what the figures of the week lack (days missing, without data, interpolated)
     :param run: the day of the run and the unit of the figures
+    :param warnings: what the device reports to be done soon, see device_section()
     """
 
     headline: str
     comparisons: tuple[str, ...]
     note: str | None
     run: str
+    warnings: tuple[str, ...] = ()
 
 
-def summary(report: Report) -> Summary:
-    """the last week at a glance, for the top of the text and of the HTML"""
+@dataclasses.dataclass(frozen=True)
+class DeviceSection:
+    """
+    the state of the device as texts of the data mail (plain texts, ASCII)
+
+    :param lines: the block "Device"
+    :param warnings: for the top of the mail, only for values that are low
+    :param subject: the same for the subject of the mail
+    """
+
+    lines: tuple[str, ...]
+    warnings: tuple[str, ...]
+    subject: tuple[str, ...]
+
+
+def device_section(status: DeviceStatus) -> DeviceSection:
+    """the block "Device" and the warnings about salt and maintenance"""
+    lines, warnings, subject = [], [], []
+    salt = status.salt_days
+    lines.append("Salt supply: unknown" if salt is None else f"Salt supply for {_days(salt)}")
+    if salt is not None and salt <= SALT_WARNING_DAYS:
+        warnings.append(f"Warning: salt supply for {_days(salt)} only.")
+        subject.append(f"salt for {_days(salt)}")
+    maintenance = status.maintenance_days
+    if maintenance is None:
+        lines.append("Next maintenance: unknown")
+    else:
+        lines.append(f"Next maintenance in {_days(maintenance)}")
+    if maintenance is not None and maintenance <= MAINTENANCE_WARNING_DAYS:
+        warnings.append(f"Warning: maintenance due in {_days(maintenance)}.")
+        subject.append(f"maintenance in {_days(maintenance)}")
+    return DeviceSection(tuple(lines), tuple(warnings), tuple(subject))
+
+
+def summary(report: Report, status: DeviceStatus | None = None) -> Summary:
+    """
+    the last week at a glance, for the top of the text and of the HTML
+    :param status: the state of the device, None if it was not asked
+    """
     week = report.week.current
     mean = period_mean(week)
     if week.total is None or mean is None:
@@ -97,6 +142,7 @@ def summary(report: Report) -> Summary:
         comparisons=_comparison_lines(report.week),
         note=note,
         run=f"Run on {report.today.isoformat()}, all figures in liters.",
+        warnings=() if status is None else device_section(status).warnings,
     )
 
 

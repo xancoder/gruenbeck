@@ -28,6 +28,9 @@ from gruenbeck import (
 if typing.TYPE_CHECKING:
     from conftest import FakeSMTP
 
+# the state of the device as it comes with the consumption: days of salt, days until
+# maintenance, exchanger in operation (in the order of the request)
+DEVICE_STATE = {"D_A_2_3": "99", "D_A_2_2": "118", "D_Y_13": "1"}
 TODAY = datetime.date(2026, 11, 23)
 STATISTICS_FAILED = "The statistics could not be calculated: "
 
@@ -372,7 +375,8 @@ def test_run_past_midnight_calculates_the_statistics_for_the_day_of_the_stored_v
         timeout: float,
         session: object = None,
     ) -> dict[str, str | None]:
-        return {"D_C_4_2": "23:59", **{f"D_Y_2_{place}": "100" for place in range(1, 15)}}
+        memory = {f"D_Y_2_{place}": "100" for place in range(1, 15)}
+        return {"D_C_4_2": "23:59", **memory, **DEVICE_STATE}
 
     monkeypatch.setattr(device, "get_data_from_mux_http", fetch)
     monkeypatch.setattr(collector, "local_now", now)
@@ -650,3 +654,104 @@ def test_failed_statistics_leave_the_subject_of_the_configuration(
 
     assert data_mail.subject == "[data collector] - gruenbeck"
     assert data_mail.text.startswith("your stored data\n\n")
+
+
+# --- the state of the device in a run (P017-S6) -----------------------------------------------
+
+
+def run_with_state(
+    monkeypatch: pytest.MonkeyPatch, loaded_config: config.Configuration, state: dict[str, str]
+) -> int:
+    """one run of the collector: 100 l per day, the device reports `state` (no key: not sent)"""
+    memory = {f"D_Y_2_{place}": "100" for place in range(1, 15)}
+
+    def fetch(
+        host: str,
+        parameters: collections.abc.Iterable[str],
+        timeout: float,
+        session: object = None,
+    ) -> dict[str, str | None]:
+        return {"D_C_4_2": "16:00", **memory, **state}
+
+    monkeypatch.setattr(device, "get_data_from_mux_http", fetch)
+    monkeypatch.setattr(collector, "local_now", lambda: datetime.datetime(2026, 11, 23, 16, 0))
+    return cli.main(str(loaded_config.file))
+
+
+@pytest.mark.parametrize(
+    ("state", "block", "warnings"),
+    [
+        (
+            {"D_A_2_3": "99", "D_A_2_2": "118", "D_Y_13": "1"},
+            ["Salt supply for 99 days", "Next maintenance in 118 days"],
+            "",
+        ),
+        (
+            # the exchanger state 0 (fault or regeneration) is not in the mail
+            {"D_A_2_3": "14", "D_A_2_2": "15", "D_Y_13": "0"},
+            ["Salt supply for 14 days", "Next maintenance in 15 days"],
+            ", salt for 14 days",
+        ),
+        (
+            {"D_A_2_3": "15", "D_A_2_2": "14", "D_Y_13": "1"},
+            ["Salt supply for 15 days", "Next maintenance in 14 days"],
+            ", maintenance in 14 days",
+        ),
+        (
+            {"D_A_2_3": "0", "D_A_2_2": " 1", "D_Y_13": "1"},
+            ["Salt supply for 0 days", "Next maintenance in 1 day"],
+            ", salt for 0 days, maintenance in 1 day",
+        ),
+        (
+            {"D_A_2_3": "-", "D_A_2_2": "soon", "D_Y_13": "-"},
+            ["Salt supply: unknown", "Next maintenance: unknown"],
+            "",
+        ),
+        ({}, ["Salt supply: unknown", "Next maintenance: unknown"], ""),
+    ],
+    ids=["fine", "salt-low", "maintenance-low", "both-low", "no-numbers", "no-values"],
+)
+def test_run_stores_and_mails_whatever_the_state_of_the_device_is(
+    monkeypatch: pytest.MonkeyPatch,
+    smtp: "FakeSMTP",
+    loaded_config: config.Configuration,
+    state: dict[str, str],
+    block: list[str],
+    warnings: str,
+) -> None:
+    assert run_with_state(monkeypatch, loaded_config, state) == 0
+
+    stored = storage.read_data_file(
+        storage.get_data_file(loaded_config.data_path, loaded_config.data_file.prefix, 2026),
+        loaded_config.data_file.fieldnames,
+        loaded_config.data_file.date_pattern,
+    )
+    assert len(stored) == 14
+    (message,) = smtp.messages()
+    assert message["Subject"] == f"[data collector] - gruenbeck - week 47/2026: 700 l{warnings}"
+    text, _ = sent(smtp)
+    assert "Device\n\n" + "".join(f"  {line}\n" for line in block) in text
+    assert text.count("Warning: ") == warnings.count("salt") + warnings.count("maintenance")
+    assert "exchanger" not in text.lower()
+    assert "exchanger" not in html_of(smtp).lower()
+    assert ">Device</h2>" in html_of(smtp)
+
+
+def test_run_with_failed_statistics_keeps_the_warnings_of_the_device(
+    monkeypatch: pytest.MonkeyPatch, smtp: "FakeSMTP", loaded_config: config.Configuration
+) -> None:
+    def fail(*arguments: object) -> typing.NoReturn:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(report, "build_report", fail)
+
+    state = {"D_A_2_3": "9", "D_A_2_2": "118", "D_Y_13": "1"}
+    assert run_with_state(monkeypatch, loaded_config, state) == 0
+
+    (message,) = smtp.messages()
+    assert message["Subject"] == "[data collector] - gruenbeck - salt for 9 days"
+    text, _ = sent(smtp)
+    assert text.startswith(
+        "your stored data\n\nWarning: salt supply for 9 days only.\n\nDevice\n\n"
+    )
+    assert "Warning: salt supply for 9 days only." in html_of(smtp)

@@ -103,6 +103,8 @@ def test_output_files_are_what_the_data_mail_contains(
     assert run(stored, "--output-dir", str(output)) == 0
 
     assert sorted(path.name for path in output.iterdir()) == ["data-mail.html", "data-mail.txt"]
+    # the preview does not ask the device, so there is no block about it
+    assert "Device" not in (output / "data-mail.txt").read_text(encoding="utf-8")
     # the data collector sends the same day's mail: both parts are the files, line for line
     collector.send_data_mail(stored, stored.data_path, datetime.date.fromisoformat(TODAY))
     (message,) = smtp.messages()

@@ -11,6 +11,9 @@ import pytest
 import gruenbeck.config
 from gruenbeck import cli, collector, device, mail
 
+# the state of the device as it comes with the consumption: days of salt, days until
+# maintenance, exchanger in operation (in the order of the request)
+DEVICE_STATE = {"D_A_2_3": "99", "D_A_2_2": "118", "D_Y_13": "1"}
 PREFIX = "gruenbeck_water_consumption"
 TODAY = datetime.date(2026, 11, 23)
 PARAMETERS = [f"D_Y_2_{n}" for n in range(1, 15)]
@@ -220,7 +223,7 @@ def run(
         ) -> dict[str, str | None]:
             requests.append(list(parameters))
             clock = {} if device_clock is None else {"D_C_4_2": device_clock}
-            return {**clock, **response}
+            return {**clock, **DEVICE_STATE, **response}
 
         now = datetime.datetime.combine(today, datetime.time.fromisoformat(local_time))
         monkeypatch.setattr(device, "get_data_from_mux_http", fetch)
@@ -288,7 +291,7 @@ def test_run_stores_today_minus_n_in_any_response_order(
 
     run(response)
 
-    assert run.requests == [["D_C_4_2", *PARAMETERS]]
+    assert run.requests == [["D_C_4_2", *PARAMETERS, *DEVICE_STATE]]
     stored = read_year(tmp_path, 2026)
     assert stored["2026-11-22"] == "101"
     assert stored["2026-11-09"] == "93"

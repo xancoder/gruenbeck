@@ -1,13 +1,15 @@
 """
 the statistics as plain text for the data mail (ASCII, at most 78 characters per line)
 
-format_text() draws the sections of report_sections as tables; the HTML part is report_html.
+format_text() draws the sections of report_sections as tables; format_failure_text() is the
+text without statistics. The HTML part is report_html.
 """
 
 import collections.abc
 import textwrap
 
 from gruenbeck import report, report_sections
+from gruenbeck.device import DeviceStatus
 from gruenbeck.report import Day, DayStatus, Period, Report
 
 # the columns of a table are this wide whatever the values are (up to 7 digits of liters); the
@@ -19,20 +21,27 @@ DIFF_CELL = "  {:>7}"
 NOTE_INDENT = " " * 6
 
 
-def format_text(stats: Report, notes: collections.abc.Sequence[str] = ()) -> str:
+def format_text(
+    stats: Report,
+    notes: collections.abc.Sequence[str] = (),
+    status: DeviceStatus | None = None,
+) -> str:
     """
     the statistics as plain text for the data mail (ASCII, at most 78 characters per line)
 
-    The summary of the last week, the notes, then the last week with every day and tables of
-    the week, the current and the last month and the year so far, each with the same period
-    of the earlier years and the deviation from them, and the earlier years as a whole. A
-    period with missing days or days without data is marked as incomplete with their number;
-    a total with interpolated days has a `*`.
+    The summary of the last week, the notes and the block "Device", then the last week with
+    every day and tables of the week, the current and the last month and the year so far, each
+    with the same period of the earlier years and the deviation from them, and the earlier
+    years as a whole. A period with missing days or days without data is marked as incomplete
+    with their number; a total with interpolated days has a `*`.
     :param notes: texts below the summary (e.g. that no data files are attached)
+    :param status: the state of the device, None if it was not asked (no block "Device")
     """
     sections = report_sections.sections(stats)
-    parts = [_text_summary(report_sections.summary(stats))]
+    parts = [_text_summary(report_sections.summary(stats, status))]
     parts += [textwrap.fill(note, 78) for note in notes]
+    if status is not None:
+        parts.append(_text_device(report_sections.device_section(status)))
     parts += [_text_section(section) for section in sections]
     # a long line of the legend is wrapped
     legend = [
@@ -40,6 +49,31 @@ def format_text(stats: Report, notes: collections.abc.Sequence[str] = ()) -> str
     ]
     parts.append("\n".join(legend))
     return "\n\n".join(parts) + "\n"
+
+
+def format_failure_text(
+    intro: str,
+    message: str,
+    notes: collections.abc.Sequence[str] = (),
+    status: DeviceStatus | None = None,
+) -> str:
+    """
+    the text of a data mail whose statistics could not be calculated; the warnings and the
+    block of the device stay, they do not depend on the statistics
+    """
+    device = None if status is None else report_sections.device_section(status)
+    parts = [intro]
+    if device is not None and device.warnings:
+        parts.append("\n".join(device.warnings))
+    parts += notes
+    if device is not None:
+        parts.append(_text_device(device))
+    parts.append(message)
+    return "\n\n".join(parts)
+
+
+def _text_device(device: report_sections.DeviceSection) -> str:
+    return "\n".join([report_sections.DEVICE_TITLE, "", *(f"  {line}" for line in device.lines)])
 
 
 def _text_summary(summary: report_sections.Summary) -> str:
@@ -56,7 +90,8 @@ def _text_summary(summary: report_sections.Summary) -> str:
         )
 
     lines = [fill(summary.headline, "")]
-    lines += [fill(line, "  ") for line in (*summary.comparisons, summary.note) if line]
+    details = (*summary.comparisons, summary.note, *summary.warnings)
+    lines += [fill(line, "  ") for line in details if line]
     lines += ["", fill(summary.run, "")]
     return "\n".join(lines)
 

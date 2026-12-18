@@ -24,6 +24,9 @@ if typing.TYPE_CHECKING:
     from conftest import FakeSMTP
 
 MEMORY = [f"D_Y_2_{n}" for n in range(1, 15)]
+# the state of the device as it comes with the consumption: days of salt, days until
+# maintenance, exchanger in operation (in the order of the request)
+DEVICE_STATE = {"D_A_2_3": "99", "D_A_2_2": "118", "D_Y_13": "1"}
 TODAY = datetime.date(2026, 11, 23)
 # the real function, for the tests that send over the fake SMTP server instead of recording
 SEND_MAIL = mail.send_mail
@@ -72,7 +75,7 @@ def answers(
             if isinstance(item, BaseException):
                 raise item
             return item
-        return {"D_C_4_2": "16:00", **dict.fromkeys(MEMORY, "1")}
+        return {"D_C_4_2": "16:00", **dict.fromkeys(MEMORY, "1"), **DEVICE_STATE}
 
     monkeypatch.setattr(device, "get_data_from_mux_http", fetch)
     now = datetime.datetime.combine(TODAY, datetime.time(16, 0))
@@ -133,7 +136,7 @@ def test_the_device_is_asked_with_host_and_timeout_of_the_configuration(
         session: object = None,
     ) -> dict[str, str | None]:
         asked.append((host, timeout))
-        return {"D_C_4_2": "16:00", **dict.fromkeys(MEMORY, "1")}
+        return {"D_C_4_2": "16:00", **dict.fromkeys(MEMORY, "1"), **DEVICE_STATE}
 
     monkeypatch.setattr(device, "get_data_from_mux_http", fetch)
 

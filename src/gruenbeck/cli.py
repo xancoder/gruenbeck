@@ -94,7 +94,7 @@ def main(config_file: str | os.PathLike[str]) -> int:
     # as a failed run (exit code 1) for cron and systemd; the statistics are for the day the
     # values were stored under, even if the run went past midnight
     try:
-        collector.send_data_mail(config, result.data_path, result.today)
+        collector.send_data_mail(config, result.data_path, result.today, result.status)
     except errors.GruenbeckError as err:
         # an expected error is described completely by its message (no traceback, TRY400);
         # an unexpected one gets the traceback of its cause in the log (there is no error mail)

@@ -20,7 +20,10 @@ import urllib3.exceptions
 from gruenbeck import device
 
 MEMORY = [f"D_Y_2_{n}" for n in range(1, 15)]
-ANSWER = {"D_C_4_2": "16:00", **dict.fromkeys(MEMORY, "1")}
+# the state of the device as it comes with the consumption: days of salt, days until
+# maintenance, exchanger in operation (in the order of the request)
+DEVICE_STATE = {"D_A_2_3": "99", "D_A_2_2": "118", "D_Y_13": "1"}
+ANSWER = {"D_C_4_2": "16:00", **dict.fromkeys(MEMORY, "1"), **DEVICE_STATE}
 VALID_XML = (
     "<data>" + "".join(f"<{key}>{value}</{key}>" for key, value in ANSWER.items()) + "</data>"
 )
@@ -85,7 +88,8 @@ def test_the_device_is_asked_for_the_clock_and_the_memory_with_a_session(
 
     assert result == ANSWER
     ((host, parameters, timeout, session),) = fake.calls
-    assert (host, parameters, timeout) == ("device.lan", ["D_C_4_2", *MEMORY], 7.0)
+    asked = ["D_C_4_2", *MEMORY, *DEVICE_STATE]
+    assert (host, parameters, timeout) == ("device.lan", asked, 7.0)
     assert isinstance(session, requests.Session)
     assert sleeps == []
 
@@ -362,7 +366,8 @@ def test_success_needs_one_request(
     }
 
     assert len(script.bodies) == 1
-    assert script.bodies[0].decode().endswith("&show=" + "|".join(["D_C_4_2", *MEMORY]) + "~")
+    asked = "|".join(["D_C_4_2", *MEMORY, *DEVICE_STATE])
+    assert script.bodies[0].decode().endswith(f"&show={asked}~")
     assert sleeps == []
     assert logs() == []
 
@@ -552,3 +557,52 @@ def test_no_retry_with_retries_zero_over_the_network(
 
     assert len(script.bodies) == 1
     assert sleeps == []
+
+
+# --- the state of the device (P017-S6) --------------------------------------------------
+
+
+def test_status_values_are_read_and_the_exchanger_is_only_logged(logs: LogRecords) -> None:
+    status = device.read_status({"D_A_2_3": "99", "D_A_2_2": " 118 ", "D_Y_13": "0"})
+
+    assert status == device.DeviceStatus(salt_days=99, maintenance_days=118)
+    # 0 is no fault that the run or the mail reports: a log line of the run
+    assert logs() == [
+        ("INFO", "exchanger state D_Y_13: '0' (0 = fault or regeneration, 1 = in operation)")
+    ]
+
+
+@pytest.mark.parametrize("value", [None, "-", "", "abc", "-1", "1.5", "1234567"])
+def test_a_status_value_that_is_not_a_number_of_days_is_unknown_and_warned(
+    logs: LogRecords, value: str | None
+) -> None:
+    status = device.read_status({"D_A_2_3": value, "D_A_2_2": "118", "D_Y_13": "1"})
+
+    assert status == device.DeviceStatus(salt_days=None, maintenance_days=118)
+    assert logs()[1:] == [
+        (
+            "WARNING",
+            f"no usable value for D_A_2_3 (salt supply): {value!r}"
+            " (expected a whole number of days)",
+        )
+    ]
+
+
+def test_a_response_without_status_values_is_read_as_unknown(logs: LogRecords) -> None:
+    status = device.read_status({})
+
+    assert status == device.DeviceStatus(None, None)
+    assert [level for level, _ in logs()] == ["INFO", "WARNING", "WARNING"]
+
+
+def test_missing_status_values_do_not_ask_the_device_again(
+    fake: Fake, logs: LogRecords, sleeps: list[float]
+) -> None:
+    fake.answers = [{key: value for key, value in ANSWER.items() if key not in DEVICE_STATE}]
+
+    result = device.get_device_data("device.lan", 30, 5, 5.0)
+
+    assert len(fake.calls) == 1
+    assert sleeps == []
+    assert logs() == []
+    assert not set(result) & set(DEVICE_STATE)

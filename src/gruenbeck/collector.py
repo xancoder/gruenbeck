@@ -48,6 +48,8 @@ class CollectResult:
     """the data folder"""
     today: datetime.date
     """the day of the run: the values were stored under it (the only call of local_now)"""
+    status: device.DeviceStatus | None = None
+    """the state of the device at the time of the run, for the data mail"""
 
 
 def collect_and_store(config: configuration.Configuration) -> CollectResult:
@@ -57,7 +59,7 @@ def collect_and_store(config: configuration.Configuration) -> CollectResult:
     The time of the run is taken once, after the response of the device (the request can
     take minutes with retries); the day of the run is part of the result, so the statistics
     of the data mail are calculated for the day the values were stored under.
-    :return: the data folder and the day of the run
+    :return: the data folder, the day of the run and the state of the device
     :raises errors.GruenbeckError: the run fails; nothing is written then
     """
     data_path = get_data_folder(config)
@@ -71,6 +73,10 @@ def collect_and_store(config: configuration.Configuration) -> CollectResult:
     )
     now = local_now()
     device.check_device_clock(device_data.pop(device.DEVICE_CLOCK_PARAMETER, None), now)
+    # only the consumption is left for read_consumption(); the state never fails the run
+    status = device.read_status(
+        {name: device_data.pop(name, None) for name in device.STATUS_PARAMETERS}
+    )
     # checks every value before anything is written
     new_values = filter_first_date(
         device.read_consumption(device_data, today=now.date()), data_file.first_date
@@ -121,7 +127,7 @@ def collect_and_store(config: configuration.Configuration) -> CollectResult:
         max(new_values),
         ", ".join(str(path) for path in written),
     )
-    return CollectResult(data_path, now.date())
+    return CollectResult(data_path, now.date(), status)
 
 
 def get_data_folder(config: configuration.Configuration) -> pathlib.Path:
@@ -207,7 +213,7 @@ class DataMail:
     """the data mail as it goes out, before it is sent"""
 
     subject: str
-    """mail.subject with the week and its total (see data_mail_subject())"""
+    """mail.subject with the week, its total and warnings (see data_mail_subject())"""
     text: str
     html: str | None
     """the HTML document, None if it could not be made (the mail has the text only)"""
@@ -216,7 +222,10 @@ class DataMail:
 
 
 def compose_data_mail(
-    config: configuration.Configuration, data_path: pathlib.Path, today: datetime.date
+    config: configuration.Configuration,
+    data_path: pathlib.Path,
+    today: datetime.date,
+    status: device.DeviceStatus | None = None,
 ) -> DataMail:
     """
     make the data mail from the csv files of the data folder and the statistics
@@ -224,20 +233,23 @@ def compose_data_mail(
     Only reads the data folder: nothing is written and nothing is sent. The statistics
     never fail the mail, see get_statistics().
     :param today: day of the run, for the statistics
+    :param status: the state of the device, None if it was not asked
     :raises storage.StorageError: the data folder does not exist or is not a folder
     """
     files = storage.list_csv_files(data_path)
     notes = [] if files else [NO_DATA_FILES_TEXT]
-    statistics = get_statistics(config, data_path, today, notes)
-    subject = data_mail_subject(config.mail.subject, statistics.subject_suffix)
+    statistics = get_statistics(config, data_path, today, notes, status)
+    warnings = () if status is None else report_sections.device_section(status).subject
+    suffix = ", ".join(part for part in (statistics.subject_suffix, *warnings) if part)
+    subject = data_mail_subject(config.mail.subject, suffix or None)
     return DataMail(subject, statistics.text, statistics.html, tuple(files))
 
 
 def data_mail_subject(subject: str, suffix: str | None) -> str:
     """
-    the subject of the data mail: mail.subject, a hyphen and the week with its total
-    (`<subject> - week 47/2026: 707 l`); only the week if mail.subject is empty, only
-    mail.subject if the statistics are not available (suffix is None)
+    the subject of the data mail: mail.subject, a hyphen and the suffix, i.e. the week with
+    its total and the warnings of the device (`<subject> - week 47/2026: 707 l, salt for
+    9 days`); only the suffix if mail.subject is empty, only mail.subject without a suffix
     """
     if suffix is None:
         return subject
@@ -245,17 +257,21 @@ def data_mail_subject(subject: str, suffix: str | None) -> str:
 
 
 def send_data_mail(
-    config: configuration.Configuration, data_path: pathlib.Path, today: datetime.date
+    config: configuration.Configuration,
+    data_path: pathlib.Path,
+    today: datetime.date,
+    status: device.DeviceStatus | None = None,
 ) -> None:
     """
     send the csv files of the data folder as data mail, with the statistics as text and HTML
     :param today: day of the run, for the statistics
+    :param status: the state of the device, None if it was not asked
     :raises storage.StorageError: the data folder does not exist or is not a folder
     :raises mail.MailError: the mail cannot be built or sent; an unexpected error becomes an
         unexpected MailError (MailError.unexpected) with the error as its cause
     """
     try:
-        data_mail = compose_data_mail(config, data_path, today)
+        data_mail = compose_data_mail(config, data_path, today, status)
         mail.send_mail(
             config.mail,
             data_mail.subject,
@@ -293,6 +309,7 @@ def get_statistics(
     data_path: pathlib.Path,
     today: datetime.date,
     notes: Sequence[str] = (),
+    status: device.DeviceStatus | None = None,
 ) -> Statistics:
     """
     the statistics of the stored data for the data mail, as text and as HTML
@@ -305,20 +322,23 @@ def get_statistics(
     - the HTML cannot be made: the mail has the text only
 
     :param notes: texts for the top of the mail, below the summary
+    :param status: the state of the device; its warnings and block are in the mail even
+        without statistics
     """
     try:
         stats = report.build_report(data_path, config.data_file, today)
-        text = report_text.format_text(stats, notes)
+        text = report_text.format_text(stats, notes, status)
         suffix = report_sections.subject_suffix(stats)
     except Exception as error:
         logger.warning("statistics for the data mail failed: %s", error, exc_info=True)
         note = STATISTICS_FAILED_TEXT.format(error=error)
         return Statistics(
-            "\n\n".join([DATA_MAIL_TEXT, *notes, note]),
-            _make_html(lambda: report_html.format_failure_html(note, notes)),
+            report_text.format_failure_text(DATA_MAIL_TEXT, note, notes, status),
+            _make_html(lambda: report_html.format_failure_html(note, notes, status)),
             None,
         )
-    return Statistics(text, _make_html(lambda: report_html.format_html(stats, notes)), suffix)
+    html = _make_html(lambda: report_html.format_html(stats, notes, status))
+    return Statistics(text, html, suffix)
 
 
 def _make_html(build: Callable[[], str]) -> str | None:

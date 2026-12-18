@@ -5,7 +5,7 @@ import re
 
 import pytest
 
-from gruenbeck import report, report_text
+from gruenbeck import device, report, report_text
 
 D = datetime.date
 Stored = dict[datetime.date, int | str]
@@ -454,3 +454,72 @@ def test_a_huge_deviation_widens_its_row_but_stays_within_78_characters() -> Non
 
     assert "+6999900 %" in text
     assert all(len(line) <= 78 for line in text.splitlines())
+
+
+# --- the block "Device" (P017-S6) -------------------------------------------------------------
+
+
+def test_device_block_is_between_the_notes_and_the_tables() -> None:
+    stats = report.compute_report(full_data(), MONDAY)
+
+    text = report_text.format_text(
+        stats, ["No data files found to attach."], device.DeviceStatus(99, 118)
+    )
+
+    assert (
+        "Run on 2026-11-23, all figures in liters.\n"
+        "\n"
+        "No data files found to attach.\n"
+        "\n"
+        "Device\n"
+        "\n"
+        "  Salt supply for 99 days\n"
+        "  Next maintenance in 118 days\n"
+        "\n"
+        "Last week: week 47/2026, 2026-11-16 .. 2026-11-22\n"
+    ) in text
+    assert "Warning" not in text
+
+
+def test_device_warnings_are_in_the_summary_at_the_top() -> None:
+    stats = report.compute_report(full_data(), MONDAY)
+
+    text = report_text.format_text(stats, status=device.DeviceStatus(3, 14))
+
+    assert text.startswith(
+        "Week 47/2026 (2026-11-16 .. 2026-11-22): 1100 l, 157 l per day\n"
+        "  +686 % against week 47/2025 (20 l per day)\n"
+        "  Warning: salt supply for 3 days only.\n"
+        "  Warning: maintenance due in 14 days.\n"
+        "\n"
+        "Run on 2026-11-23, all figures in liters.\n"
+    )
+    assert text.isascii()
+    assert all(len(line) <= 78 for line in text.splitlines())
+
+
+def test_text_without_a_device_state_has_no_block() -> None:
+    assert "Device" not in text_of(full_data())
+
+
+def test_failure_text_keeps_the_warnings_and_the_block_of_the_device() -> None:
+    text = report_text.format_failure_text(
+        "your stored data",
+        "The statistics failed.",
+        ["No data files found to attach."],
+        device.DeviceStatus(3, 118),
+    )
+
+    assert text == (
+        "your stored data\n\n"
+        "Warning: salt supply for 3 days only.\n\n"
+        "No data files found to attach.\n\n"
+        "Device\n\n  Salt supply for 3 days\n  Next maintenance in 118 days\n\n"
+        "The statistics failed."
+    )
+
+
+def test_failure_text_without_a_device_state_is_the_intro_the_notes_and_the_message() -> None:
+    text = report_text.format_failure_text("intro", "message", ["note"])
+
+    assert text == "intro\n\nnote\n\nmessage"

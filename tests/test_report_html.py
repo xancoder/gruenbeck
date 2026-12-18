@@ -9,7 +9,7 @@ import typing
 
 import pytest
 
-from gruenbeck import report, report_html, report_sections, report_text
+from gruenbeck import device, report, report_html, report_sections, report_text
 
 D = datetime.date
 Stored = dict[datetime.date, int | str]
@@ -525,3 +525,53 @@ def test_a_deviation_is_one_word_and_the_dates_in_the_cells_do_not_break() -> No
         '300 <span style="white-space:nowrap;"><span class="gb-muted" '
         'style="font-size:11px;color:#6b7280;">11-20</span></span></td>'
     ) in document
+
+
+# --- the block "Device" (P017-S6) -------------------------------------------------------------
+
+
+def test_device_block_is_a_section_before_the_tables() -> None:
+    stats = stats_of(full_data())
+
+    document = report_html.format_html(stats, status=device.DeviceStatus(99, 118))
+
+    page = Page(document)
+    assert page.problems == []
+    assert page.headings[:2] == ["Device", "Last week: week 47/2026, 2026-11-16 .. 2026-11-22"]
+    assert ">Salt supply for 99 days</p>" in document
+    assert ">Next maintenance in 118 days</p>" in document
+    assert "Warning" not in document
+
+
+def test_device_warnings_are_at_the_top_in_the_warning_color() -> None:
+    stats = stats_of(full_data())
+
+    document = report_html.format_html(stats, status=device.DeviceStatus(3, 14))
+
+    warning = '<p class="gb-warn" style="margin:4px 0;font-size:12px;color:#b45309;">'
+    assert f"{warning}Warning: salt supply for 3 days only.</p>" in document
+    assert f"{warning}Warning: maintenance due in 14 days.</p>" in document
+    assert document.index("Warning: salt") < document.index(">Device</h2>")
+
+
+def test_html_without_a_device_state_has_no_block() -> None:
+    page, _ = page_of(full_data())
+
+    assert "Device" not in page.headings
+
+
+def test_failure_document_keeps_the_warnings_and_the_block_of_the_device() -> None:
+    document = report_html.format_failure_html(
+        "The statistics failed.", ["No data files found to attach."], device.DeviceStatus(3, 118)
+    )
+
+    page = Page(document)
+    assert page.problems == []
+    assert page.headings == ["Device"]
+    order = [
+        document.index("Warning: salt supply for 3 days only."),
+        document.index("No data files found to attach."),
+        document.index(">Device</h2>"),
+        document.index("The statistics failed."),
+    ]
+    assert order == sorted(order)

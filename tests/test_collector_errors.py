@@ -27,6 +27,9 @@ from gruenbeck import config as configuration
 if typing.TYPE_CHECKING:
     from conftest import FakeSMTP
 
+# the state of the device as it comes with the consumption: days of salt, days until
+# maintenance, exchanger in operation (in the order of the request)
+DEVICE_STATE = {"D_A_2_3": "99", "D_A_2_2": "118", "D_Y_13": "1"}
 PREFIX = "p"
 TODAY = datetime.date(2026, 11, 23)
 MEMORY = [f"D_Y_2_{n}" for n in range(1, 15)]
@@ -305,6 +308,7 @@ class FakeDevice:
         self.answer: dict[str, str | None] = {
             "D_C_4_2": "16:00",
             **dict.fromkeys(MEMORY, "1"),
+            **DEVICE_STATE,
         }
 
     def fetch(

@@ -10,6 +10,7 @@ import re
 from html import escape
 
 from gruenbeck import report, report_sections
+from gruenbeck.device import DeviceStatus
 from gruenbeck.report import Day, DayStatus, Period, Report
 
 HTML_WIDTH = 640
@@ -38,6 +39,7 @@ NBSP = "\N{NO-BREAK SPACE}"
 DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 HTML_MUTED = "color:#6b7280;"
 HTML_RULE = "border-bottom:1px solid #e5e7eb;"
+HTML_H2 = '<h2 style="margin:24px 0 8px;font-size:16px;line-height:1.3;">'
 TABLE_COLUMNS = (
     ("Year", "left"),
     ("Period", "left"),
@@ -52,18 +54,25 @@ DIFF_COLUMN = ("Diff", "right")
 CELL_SIDE = "2px"
 
 
-def format_html(stats: Report, notes: collections.abc.Sequence[str] = ()) -> str:
+def format_html(
+    stats: Report,
+    notes: collections.abc.Sequence[str] = (),
+    status: DeviceStatus | None = None,
+) -> str:
     """
     the statistics as HTML document for the data mail: the tables of format_text()
 
     The layout is a table of at most HTML_WIDTH pixels with inline CSS, so it works in mail
     programs; a style sheet in the head only adds the colors for a dark color scheme.
     :param notes: texts for the top of the page (e.g. that no data files are attached)
+    :param status: the state of the device, None if it was not asked (no block "Device")
     """
     sections = report_sections.sections(stats)
-    summary = report_sections.summary(stats)
+    summary = report_sections.summary(stats, status)
     body = [_html_heading(summary.run), _html_summary(summary)]
     body += [_html_paragraph(note) for note in notes]
+    if status is not None:
+        body.append(_html_device(report_sections.device_section(status)))
     for section in sections:
         body.append(_html_section(section))
     legend = report_sections.legend(sections)
@@ -75,10 +84,22 @@ def format_html(stats: Report, notes: collections.abc.Sequence[str] = ()) -> str
     return _html_document("".join(body))
 
 
-def format_failure_html(message: str, notes: collections.abc.Sequence[str] = ()) -> str:
-    """the HTML document of a data mail whose statistics could not be calculated"""
+def format_failure_html(
+    message: str,
+    notes: collections.abc.Sequence[str] = (),
+    status: DeviceStatus | None = None,
+) -> str:
+    """
+    the HTML document of a data mail whose statistics could not be calculated; the warnings
+    and the block of the device stay
+    """
+    device = None if status is None else report_sections.device_section(status)
     body = [_html_heading("statistics not available")]
+    if device is not None:
+        body += [_html_warning(warning) for warning in device.warnings]
     body += [_html_paragraph(note) for note in notes]
+    if device is not None:
+        body.append(_html_device(device))
     body.append(_html_paragraph(message))
     return _html_document("".join(body))
 
@@ -123,7 +144,7 @@ def _nowrap_dates(text: str) -> str:
 
 
 def _html_summary(summary: report_sections.Summary) -> str:
-    """the week at a glance: the headline, the comparisons, and what the figures lack"""
+    """the week at a glance: headline, comparisons, what the figures lack and warnings"""
     parts = [
         '<p style="margin:12px 0 4px;font-size:16px;font-weight:600;line-height:1.3;">'
         f"{_nowrap_dates(escape(summary.headline))}</p>"
@@ -133,16 +154,28 @@ def _html_summary(summary: report_sections.Summary) -> str:
         for line in summary.comparisons
     ]
     if summary.note:
-        parts.append(
-            '<p class="gb-warn" style="margin:4px 0;font-size:12px;color:#b45309;">'
-            f"{escape(summary.note)}</p>"
-        )
+        parts.append(_html_warning(summary.note))
+    parts += [_html_warning(warning) for warning in summary.warnings]
     return "".join(parts)
 
 
+def _html_warning(text: str) -> str:
+    """a line of plain text in the warning color"""
+    return (
+        f'<p class="gb-warn" style="margin:4px 0;font-size:12px;color:#b45309;">{escape(text)}</p>'
+    )
+
+
+def _html_device(device: report_sections.DeviceSection) -> str:
+    """the block "Device": a heading and a line per value"""
+    lines = "".join(
+        f'<p style="margin:2px 0;font-size:13px;">{escape(line)}</p>' for line in device.lines
+    )
+    return f"{HTML_H2}{escape(report_sections.DEVICE_TITLE)}</h2>{lines}"
+
+
 def _html_section(section: report_sections.Section) -> str:
-    heading = '<h2 style="margin:24px 0 8px;font-size:16px;line-height:1.3;">'
-    parts = [f"{heading}{_nowrap_dates(escape(section.title))}</h2>"]
+    parts = [f"{HTML_H2}{_nowrap_dates(escape(section.title))}</h2>"]
     if section.daily is not None:
         parts.append(_html_days(section.daily))
     if section.periods:

@@ -19,6 +19,9 @@ import pytest
 
 from gruenbeck import analysis, cli, device, mail, preview, rollover
 
+# the state of the device as it comes with the consumption: days of salt, days until
+# maintenance, exchanger in operation (in the order of the request)
+DEVICE_STATE = {"D_A_2_3": "99", "D_A_2_2": "118", "D_Y_13": "1"}
 # the commands are installed next to the interpreter of the virtual environment (uv sync)
 BIN = pathlib.Path(sys.executable).parent
 
@@ -140,7 +143,7 @@ def test_run_with_options(
     def fetch(
         host: str, parameters: list[str], timeout: float, session: object = None
     ) -> dict[str, str | None]:
-        return {"D_C_4_2": f"{now:%H:%M}", **dict.fromkeys(parameters[1:], "1")}
+        return {"D_C_4_2": f"{now:%H:%M}", **dict.fromkeys(parameters[1:], "1"), **DEVICE_STATE}
 
     monkeypatch.setattr(device, "get_data_from_mux_http", fetch)
     monkeypatch.setattr(

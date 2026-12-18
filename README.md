@@ -122,6 +122,18 @@ Every value of the response is checked before anything is written:
 
 In every failing case nothing is written, not even one of two yearly files, and an error mail is sent. The check includes days before `firstDate`.
 
+#### state of the device
+
+The same request asks for three values of the state of the device. They are not stored; the data mail shows the first two in its block ["Device"](#data-mail):
+
+| parameter | meaning (parameter list in `assets/`) | use |
+|-----------|---------------------------------------|-----|
+| `D_A_2_3` | days the salt supply lasts | block "Device", warning at `14` days or less |
+| `D_A_2_2` | days until the next maintenance | block "Device", warning at `14` days or less |
+| `D_Y_13` | exchanger: `0` fault or regeneration, `1` in operation | log only |
+
+A missing or invalid value never fails the run and is not asked again: the mail says `unknown` and the log gets a warning (a whole number of days is expected; blanks around it are ignored). `D_Y_13` is written to the log of every run as the device sends it and does not appear in the mail, because `0` also means that a regeneration is running, so it does not tell a fault.
+
 #### exit codes
 
 | exit code | meaning |
@@ -168,7 +180,7 @@ Every run ends with the data mail to the `recipients`: the subject is `mail.subj
 
 The mail is `multipart/alternative` (text and HTML, the mail program shows the HTML) inside `multipart/mixed` with the CSV files. The **text** is plain ASCII with tables of a fixed column width (at most 78 characters per line). The **HTML** has the same tables, a table layout of at most 640 px with inline CSS that fits a phone. There is no configuration key for it: the data mail always has both parts.
 
-The **subject** names the last week, so the mail list is a log of the weeks: `[data collector] - gruenbeck - week 47/2026: 707 l` (`<mail.subject> - week <ISO week>/<ISO year>: <total> l`). If `mail.subject` is empty, the subject is only the part after the hyphen (`week 47/2026: 707 l`); a week without a value has `no values` instead of the total. If the statistics cannot be calculated, the subject is `mail.subject` alone (see "if a part cannot be made").
+The **subject** names the last week, so the mail list is a log of the weeks: `[data collector] - gruenbeck - week 47/2026: 707 l` (`<mail.subject> - week <ISO week>/<ISO year>: <total> l`). If `mail.subject` is empty, the subject is only the part after the hyphen (`week 47/2026: 707 l`); a week without a value has `no values` instead of the total. Salt and maintenance are added only when they are due within 14 days, e.g. `[data collector] - gruenbeck - week 47/2026: 707 l, salt for 9 days, maintenance in 3 days`. If the statistics cannot be calculated, there is no week in the subject (see "if a part cannot be made").
 
 The mail starts with a **summary of the last week**, then the notes (e.g. that there is no data file to attach) and the tables:
 
@@ -179,6 +191,17 @@ Week 47/2026 (2026-11-16 .. 2026-11-22): 707 l, 101 l per day
 
 Run on 2026-11-23, all figures in liters.
 ```
+
+**Block "Device"** follows the summary and the notes and shows the [state of the device](#state-of-the-device) at the time of the run:
+
+```text
+Device
+
+  Salt supply for 99 days
+  Next maintenance in 118 days
+```
+
+If one of the two is `14` days or less, the summary has a line for it as well (`Warning: salt supply for 9 days only.`, `Warning: maintenance due in 3 days.`) and the subject names it (constants `SALT_WARNING_DAYS` and `MAINTENANCE_WARNING_DAYS` in `src/gruenbeck/report_sections.py`, not configuration keys). A value the device did not give is `unknown` and causes no warning.
 
 The percentages are the deviation of the mean per day from the same week (same ISO week number) of the latest earlier year that is shown, and from the average of all the earlier years that are shown (only if there are several); `-18 %` means 18 % less per day than before. The mean is the one of the tables (liters per day with a value, interpolated days included), the average of several years is their total liters over their total number of days with a value, and the percent is rounded half up to a whole number. A statement that cannot be made is left out: there is none without an earlier year to compare with, and none from an earlier mean of 0 l per day. A week without a value says `no values` instead of the figures. A week with missing days or days without data has a line `incomplete: 2 days missing`, a week with interpolated days adds `1 day interpolated`.
 
@@ -230,12 +253,12 @@ A day is **missing** if no value is stored for it (no row, or a value that is no
 
 The data is stored before the mail is made, so the mail goes out whatever happens to its parts; the exit code stays `0` and the log file gets a warning with the traceback:
 
-- the statistics cannot be calculated (e.g. a yearly file of an earlier year has no column of `fieldnames`): a note takes the place of the summary and the statistics in the text and in the HTML, and the subject is `mail.subject` alone
+- the statistics cannot be calculated (e.g. a yearly file of an earlier year has no column of `fieldnames`): a note takes the place of the summary and the statistics in the text and in the HTML, and the subject is `mail.subject` without a week. The block "Device" and the warnings about salt and maintenance stay
 - the HTML cannot be made: the mail has the text only
 
 #### preview of the data mail
 
-`gruenbeck-preview-mail` builds the data mail from the yearly files that are in the data folder already, without asking the device and without changing a file in the data folder, so the mail can be looked at (and sent to your own address) between two runs. Like the data collector it takes the configuration relative to the current directory, so run it from the repository root or pass the configuration file:
+`gruenbeck-preview-mail` builds the data mail from the yearly files that are in the data folder already, without asking the device (so it has no block "Device" and no warning about salt or maintenance) and without changing a file in the data folder, so the mail can be looked at (and sent to your own address) between two runs. Like the data collector it takes the configuration relative to the current directory, so run it from the repository root or pass the configuration file:
 
 ```shell script
 ./.venv/bin/gruenbeck-preview-mail --output-dir ./log/preview
