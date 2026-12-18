@@ -2,6 +2,27 @@
 
 All notable changes of this project. The file is generated from the commit messages with git-cliff (see "release" in CONTRIBUTING.md); do not edit it by hand.
 
+## [0.4.0] - 2026-12-18
+
+### Features
+
+- **analysis:** Write the chart into a file or skip it and align the table
+- **cli:** Name the working directory and prefix messages with the command
+- **cli:** Add --dry-run to show what a run would store
+- **report:** Show salt supply and next maintenance in the data mail
+- **report:** Show the change to earlier years in percent and shorten the omitted-years note
+- **report:** Summarize the last week at the top of the data mail and in the subject
+
+### Bug fixes
+
+- **mail:** Warn about refused recipients and send csv files as text/csv
+- **config:** Reject a scheme or path in softWaterSystem.host
+- **cli:** Log warnings and errors to stderr and every run to the log file
+
+### Documentation
+
+- **readme:** Add a quick start and a troubleshooting section
+- Add the modules errors and version to the module overviews
 ## [0.3.1] - 2026-12-17
 
 ### Bug fixes

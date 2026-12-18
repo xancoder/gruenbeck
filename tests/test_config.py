@@ -747,6 +747,78 @@ def test_invalid_value_is_a_problem(
     assert found[0].startswith(f"invalid config parameter {key} {value!r}: {reason}")
 
 
+HOST_PROBLEM = (
+    "expected a host name or IP address, optionally with ':<port>',"
+    " without 'http://' and without a path"
+)
+# URL of the request (gruenbeck.device): http://<host>/mux_http
+INVALID_HOSTS = [
+    "http://192.168.1.20",  # the host of the URL would be "http" (P017 finding A3)
+    "https://softliq.lan",
+    "//softliq.lan",
+    "192.168.1.20/",  # the path would be "//mux_http"
+    "softliq.lan/mux_http",
+    "softliq.lan:8080/",
+    "softliq.lan?id=1",
+    "softliq.lan#top",
+    "soft liq.lan",
+    " softliq.lan",
+    "softliq.lan ",
+    "softliq.lan\n",
+    "softliq.lan\t8080",
+]
+VALID_HOSTS = [
+    "softliq.lan",
+    "softliq-sc.example.lan",
+    "192.168.1.20",
+    "softliq.lan:8080",
+    "192.168.1.20:80",
+    "localhost",
+    "[fe80::1]:80",
+    "[::1]",
+]
+
+
+@pytest.mark.parametrize("host", INVALID_HOSTS, ids=repr)
+def test_host_with_scheme_path_or_blank_is_a_problem(
+    config_data: dict[str, typing.Any],
+    write_config: collections.abc.Callable[..., pathlib.Path],
+    host: str,
+) -> None:
+    config_data["softWaterSystem"]["host"] = host
+
+    assert problems(config_data, write_config) == [
+        f"invalid config parameter softWaterSystem.host {host!r}: {HOST_PROBLEM}"
+    ]
+
+
+@pytest.mark.parametrize("host", VALID_HOSTS, ids=repr)
+def test_host_name_or_ip_address_with_a_port_is_valid(
+    config_data: dict[str, typing.Any],
+    write_config: collections.abc.Callable[..., pathlib.Path],
+    caplog: pytest.LogCaptureFixture,
+    host: str,
+) -> None:
+    config_data["softWaterSystem"]["host"] = host
+
+    loaded = configuration.load_configuration(write_config(config_data))
+
+    assert loaded.soft_water_system.host == host
+    assert caplog.records == []
+
+
+def test_the_host_problem_comes_with_the_other_problems_of_the_section(
+    config_data: dict[str, typing.Any],
+    write_config: collections.abc.Callable[..., pathlib.Path],
+) -> None:
+    config_data["softWaterSystem"].update(host="http://softliq.lan", timeout=0)
+
+    assert problems(config_data, write_config) == [
+        f"invalid config parameter softWaterSystem.host 'http://softliq.lan': {HOST_PROBLEM}",
+        "invalid config parameter softWaterSystem.timeout 0: must be a number greater than 0",
+    ]
+
+
 @pytest.mark.parametrize(
     ("value", "reason"),
     [
@@ -930,6 +1002,8 @@ def test_load_soft_water_system_warns_about_unknown_keys_of_the_section(
         {"host": " "},
         {"host": "", "timeout": 0, "retries": -1, "retryDelay": "5"},
         {"host": "device.lan", "timeout": "x"},
+        {"host": "http://device.lan"},
+        {"host": "device.lan/", "timeout": 0},
     ],
     ids=repr,
 )
@@ -949,6 +1023,29 @@ def test_load_soft_water_system_has_the_problems_of_load_configuration(
 
     assert err.value.problems == expected
     assert err.value.mail is None
+
+
+@pytest.mark.parametrize("host", INVALID_HOSTS, ids=repr)
+def test_load_soft_water_system_rejects_the_hosts_of_load_configuration(
+    write_config: collections.abc.Callable[..., pathlib.Path], host: str
+) -> None:
+    path = write_config({"softWaterSystem": {"host": host}})
+
+    with pytest.raises(configuration.ConfigurationError) as err:
+        configuration.load_soft_water_system(path)
+
+    assert err.value.problems == [
+        f"invalid config parameter softWaterSystem.host {host!r}: {HOST_PROBLEM}"
+    ]
+
+
+@pytest.mark.parametrize("host", VALID_HOSTS, ids=repr)
+def test_load_soft_water_system_accepts_the_hosts_of_load_configuration(
+    write_config: collections.abc.Callable[..., pathlib.Path], host: str
+) -> None:
+    path = write_config({"softWaterSystem": {"host": host}})
+
+    assert configuration.load_soft_water_system(path).host == host
 
 
 def test_load_soft_water_system_lists_every_problem_of_the_section(
@@ -972,3 +1069,47 @@ def test_load_soft_water_system_without_file_raises_file_not_found_error(
 ) -> None:
     with pytest.raises(FileNotFoundError):
         configuration.load_soft_water_system(tmp_path / "missing.json")
+
+
+# --- the message for a missing configuration file (P017-S8) -----------------------------------
+
+
+@pytest.mark.parametrize(
+    ("environment", "path", "where", "remedy"),
+    [
+        (None, "src/config.json", " (relative to the working directory {cwd})", "default"),
+        (None, "/etc/gruenbeck.json", "", "default"),
+        (
+            "other.json",
+            "other.json",
+            " (from GRUENBECK_CONFIG, relative to the working directory {cwd})",
+            "environment",
+        ),
+        ("/etc/gruenbeck.json", "/etc/gruenbeck.json", " (from GRUENBECK_CONFIG)", "environment"),
+        # --config-file names another file than the variable
+        ("/etc/gruenbeck.json", "/srv/c.json", "", "default"),
+        # an empty variable is not used (see default_config_file)
+        ("", "c.json", " (relative to the working directory {cwd})", "default"),
+    ],
+)
+def test_missing_config_file_text(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pathlib.Path,
+    environment: str | None,
+    path: str,
+    where: str,
+    remedy: str,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    if environment is not None:
+        monkeypatch.setenv("GRUENBECK_CONFIG", environment)
+    remedies = {
+        "default": "use --config-file / -c or set GRUENBECK_CONFIG",
+        "environment": "correct GRUENBECK_CONFIG or use --config-file / -c",
+    }
+
+    text = configuration.missing_config_file_text(path)
+
+    assert text == (
+        f"no configuration: {path} not found{where.format(cwd=tmp_path)}; {remedies[remedy]}"
+    )

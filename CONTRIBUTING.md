@@ -11,18 +11,21 @@ This file is about working on the project: layout, tests, checks, continuous int
 | path | content |
 |------|---------|
 | `src/gruenbeck/cli.py` | the commands `gruenbeck-collect` and `gruenbeck-analyse`: options, logging, error mail and exit code |
+| `src/gruenbeck/errors.py` | `GruenbeckError`, the common base class of the expected errors of a run; the subclasses live in the modules that raise them |
+| `src/gruenbeck/messages.py` | the form of the messages on stderr (`<command>: <message>`), also for the warnings the modules log, for the commands that do not log to a file |
 | `src/gruenbeck/collector.py` | the run of the data collector: request the device, store the new values, compose and send the data mail |
 | `src/gruenbeck/config.py` | reading the configuration file |
 | `src/gruenbeck/device.py` | web server of the soft water system: request, meaning of the values |
 | `src/gruenbeck/storage.py` | data folder and yearly data files |
 | `src/gruenbeck/mail.py` | data mail (text, HTML, CSV attachments) and error mail |
 | `src/gruenbeck/report.py` | statistics of the stored consumption for the data mail (periods, missing values, interpolation); plain data, no text |
-| `src/gruenbeck/report_sections.py` | the sections, notes and legend of the data mail, shared by the text and the HTML part |
+| `src/gruenbeck/report_sections.py` | the summary of the last week (with the deviation from the earlier years), the subject suffix, and the sections, notes and legend of the data mail, shared by the text and the HTML part |
 | `src/gruenbeck/report_text.py` | the statistics as plain text for the data mail |
 | `src/gruenbeck/report_html.py` | the statistics as HTML document for the data mail |
 | `src/gruenbeck/analysis.py` | monthly statistics (extra `analysis`) |
 | `src/gruenbeck/rollover.py` | the command `gruenbeck-log-rollover`: read-only diagnostic tool for the daily rollover of the device |
 | `src/gruenbeck/preview.py` | the command `gruenbeck-preview-mail`: read-only preview of the data mail without the device (files, or a mail to your own address) |
+| `src/gruenbeck/version.py` | version of the installed package, for `--version` of the commands and the log of a run |
 | `deploy/systemd/` | systemd units and their setup |
 
 ## tests

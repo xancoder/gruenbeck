@@ -1,5 +1,6 @@
 """web server of the soft water system: request, meaning of the values"""
 
+import dataclasses
 import datetime
 import logging
 import random
@@ -35,6 +36,16 @@ CONSUMPTION_PARAMETERS = tuple(f"D_Y_2_{n}" for n in range(1, DEVICE_MEMORY_DAYS
 NO_VALUE = "-"
 LITERS = re.compile(r"[0-9]+")
 
+# the state of the device for the data mail, asked in the same request as the consumption
+# (after it, so a device that shortens a long request would drop these first)
+SALT_DAYS_PARAMETER = "D_A_2_3"  # days the salt supply lasts
+MAINTENANCE_DAYS_PARAMETER = "D_A_2_2"  # days until the next maintenance
+# only logged: 0 means fault or regeneration (not to be told apart), 1 in operation
+EXCHANGER_PARAMETER = "D_Y_13"
+STATUS_PARAMETERS = (SALT_DAYS_PARAMETER, MAINTENANCE_DAYS_PARAMETER, EXCHANGER_PARAMETER)
+# a number of days of the state; the digits are limited so that int() cannot fail
+DAYS = re.compile(r"[0-9]{1,6}")
+
 # device clock (HH:MM), only checked for a warning: the daily rollover of the device
 # does not follow it (about 10:05 CET before and after the clock was set, 2026-11-19/20)
 DEVICE_CLOCK_PARAMETER = "D_C_4_2"
@@ -45,6 +56,16 @@ MINUTES_PER_DAY = 24 * 60
 
 class DeviceError(errors.GruenbeckError):
     """the answer of the device is not usable"""
+
+
+@dataclasses.dataclass(frozen=True)
+class DeviceStatus:
+    """the state of the device at the time of the run; None where it is not known"""
+
+    salt_days: int | None
+    """days the salt supply lasts"""
+    maintenance_days: int | None
+    """days until the next maintenance"""
 
 
 class _LoggingRetry(urllib3.util.Retry):
@@ -158,12 +179,12 @@ def get_device_data(
     host: str, timeout: float, retries: int, retry_delay: float
 ) -> dict[str, str | None]:
     """
-    ask the device for the 14-day memory and its clock
+    ask the device for the 14-day memory, its clock and its state (STATUS_PARAMETERS)
 
     A temporary failure of the request is repeated by the session (create_session).
     A response that is not valid xml, has no values or lacks one of the 14 places
     (ValueError) is asked again as well, up to `retries` times with retry_delay seconds
-    in between.
+    in between. A response without a value of the state is accepted, see read_status().
     :param host: host name (optionally with port) of the device
     :param timeout: seconds to wait for connect and for the response (per attempt)
     :param retries: number of repeated attempts after the first one
@@ -172,7 +193,7 @@ def get_device_data(
     :raises DeviceError: no valid answer after the repeated attempts
     """
     # the device clock comes with the values, see check_device_clock()
-    request_parameters = [DEVICE_CLOCK_PARAMETER, *CONSUMPTION_PARAMETERS]
+    request_parameters = [DEVICE_CLOCK_PARAMETER, *CONSUMPTION_PARAMETERS, *STATUS_PARAMETERS]
     attempts = 0
     with create_session(retries, retry_delay) as session:
         while True:
@@ -244,6 +265,40 @@ def check_device_clock(device_clock: str | None, now: datetime.datetime) -> int 
             format_minutes(deviation),
         )
     return deviation
+
+
+def read_status(device_data: Mapping[str, str | None]) -> DeviceStatus:
+    """
+    the state of the device from the response; it never fails the run
+
+    A value that is missing or not a whole number of days is unknown and logged as warning.
+    The state of the exchanger is only written to the log.
+    :param device_data: dictionary of parameter code and value of the STATUS_PARAMETERS
+        (None or no entry: the response did not have it)
+    """
+    logger.info(
+        "exchanger state %s: %r (0 = fault or regeneration, 1 = in operation)",
+        EXCHANGER_PARAMETER,
+        device_data.get(EXCHANGER_PARAMETER),
+    )
+    return DeviceStatus(
+        salt_days=_read_days(device_data, SALT_DAYS_PARAMETER, "salt supply"),
+        maintenance_days=_read_days(device_data, MAINTENANCE_DAYS_PARAMETER, "maintenance"),
+    )
+
+
+def _read_days(device_data: Mapping[str, str | None], parameter: str, meaning: str) -> int | None:
+    value = device_data.get(parameter)
+    text = None if value is None else value.strip()
+    if text is not None and DAYS.fullmatch(text):
+        return int(text)
+    logger.warning(
+        "no usable value for %s (%s): %r (expected a whole number of days)",
+        parameter,
+        meaning,
+        value,
+    )
+    return None
 
 
 def add_timestamp_as_key_device_data[V](

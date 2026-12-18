@@ -27,6 +27,9 @@ from gruenbeck import config as configuration
 if typing.TYPE_CHECKING:
     from conftest import FakeSMTP
 
+# the state of the device as it comes with the consumption: days of salt, days until
+# maintenance, exchanger in operation (in the order of the request)
+DEVICE_STATE = {"D_A_2_3": "99", "D_A_2_2": "118", "D_Y_13": "1"}
 PREFIX = "p"
 TODAY = datetime.date(2026, 11, 23)
 MEMORY = [f"D_Y_2_{n}" for n in range(1, 15)]
@@ -180,7 +183,11 @@ def test_missing_configuration_exits_with_1_without_mail(
     assert cli.main(str(config_file)) == 1
 
     assert logs()[1:] == [
-        ("ERROR", f"no configuration: [Errno 2] No such file or directory: '{config_file}'")
+        (
+            "ERROR",
+            f"no configuration: {config_file} not found; use --config-file / -c or set"
+            " GRUENBECK_CONFIG",
+        )
     ]
     assert mails == []
 
@@ -305,6 +312,7 @@ class FakeDevice:
         self.answer: dict[str, str | None] = {
             "D_C_4_2": "16:00",
             **dict.fromkeys(MEMORY, "1"),
+            **DEVICE_STATE,
         }
 
     def fetch(
@@ -336,7 +344,7 @@ def attachments_of(
 ) -> list[tuple[str, str | None, typing.Any]]:
     """(content type, filename, content) of every attachment of a multipart/mixed mail"""
     return [
-        (part.get_content_type(), part.get_filename(), part.get_content())
+        (part.get_content_type(), part.get_filename(), part.get_payload(decode=True))
         for part in list(message.iter_parts())[1:]
     ]
 
@@ -356,22 +364,25 @@ def test_send_data_mail_sends_the_csv_files_of_the_data_folder(
     collector.send_data_mail(loaded_config, tmp_path, TODAY)
 
     (message,) = smtp.messages()
-    # the subject is the one of the mail section
-    assert message["Subject"] == "[data collector] - gruenbeck"
+    # the subject is the one of the mail section with the week; the files of this test do not
+    # have the prefix of the configuration, so the statistics find no value
+    assert message["Subject"] == "[data collector] - gruenbeck - week 47/2026: no values"
     assert message.get_content_type() == "multipart/mixed"
     # the first part is the text and the HTML next to each other (tests/test_data_mail.py): the
-    # text starts with the line of the mail, the statistics follow; attachments sorted by name
+    # text starts with the summary of the week, the tables follow; attachments sorted by name
     body = next(message.iter_parts())
     assert body.get_content_type() == "multipart/alternative"
     text, html = body.iter_parts()
     assert (text.get_content_type(), html.get_content_type()) == ("text/plain", "text/html")
     assert text.get_content().startswith(
-        "your stored data\n\nWater consumption in liters, run on 2026-11-23\n"
+        "Week 47/2026 (2026-11-16 .. 2026-11-22): no values\n"
+        "  incomplete: 7 days without data\n\n"
+        "Run on 2026-11-23, all figures in liters.\n"
     )
     assert html.get_content().startswith("<!DOCTYPE html>")
     assert attachments_of(message) == [
-        ("application/octet-stream", "gruenbeck_2025.csv", b"date,value\r\n2025-12-31,3\r\n"),
-        ("application/octet-stream", "gruenbeck_2026.csv", b"date,value\n2026-11-22,101\n"),
+        ("text/csv", "gruenbeck_2025.csv", b"date,value\r\n2025-12-31,3\r\n"),
+        ("text/csv", "gruenbeck_2026.csv", b"date,value\n2026-11-22,101\n"),
     ]
     assert logs() == [("INFO", "mail sent successfully")]
 
@@ -390,9 +401,13 @@ def test_send_data_mail_without_csv_files_says_so(
     # nothing to attach: the text and the HTML are the whole mail
     assert message.get_content_type() == "multipart/alternative"
     text, html = message.iter_parts()
+    # the note comes below the summary
     assert text.get_content().startswith(
-        "your stored data\n\nNo data files found to attach.\n\n"
-        "Water consumption in liters, run on 2026-11-23\n"
+        "Week 47/2026 (2026-11-16 .. 2026-11-22): no values\n"
+        "  incomplete: 7 days without data\n\n"
+        "Run on 2026-11-23, all figures in liters.\n\n"
+        "No data files found to attach.\n\n"
+        "Last week: week 47/2026, 2026-11-16 .. 2026-11-22\n"
     )
     assert "No data files found to attach." in html.get_content()
     assert logs() == [("INFO", "mail sent successfully")]
@@ -555,7 +570,7 @@ def test_run_with_failed_data_mail_keeps_the_data_and_exits_with_1(
         ("ERROR", "data was collected and stored, but email sending failed"),
     ]
     # no error mail in this case: the data mail was the only attempt
-    assert subjects == ["[data collector] - gruenbeck"]
+    assert subjects == ["[data collector] - gruenbeck - week 47/2026: 7 l"]
 
 
 def test_run_without_consumption_values_is_an_error(

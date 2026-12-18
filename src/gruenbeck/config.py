@@ -32,6 +32,9 @@ FIRST_DATE_FORMAT = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 # dates to check dataFile.datePattern with: written and read back, they must stay the same
 PATTERN_CHECK_DATES = (datetime.date(2026, 1, 2), datetime.date(2027, 12, 31))
 SMTP_SECURITY = ("ssl", "starttls")
+# characters softWaterSystem.host must not have: "/" (also of "http://" and a path), "?", "#" and
+# any white space; a name or IP address with ":<port>" and "[...]" around an IPv6 address are fine
+INVALID_HOST_CHARACTERS = re.compile(r"[/?#\s]")
 # the default of --config-file: this environment variable if set and not empty, else the file
 CONFIG_FILE_ENV = "GRUENBECK_CONFIG"
 DEFAULT_CONFIG_FILE = "./src/config.json"
@@ -169,6 +172,27 @@ class _Section:
 def default_config_file() -> str:
     """the default of --config-file: $GRUENBECK_CONFIG if it is set and not empty, else the file"""
     return os.environ.get(CONFIG_FILE_ENV) or DEFAULT_CONFIG_FILE
+
+
+def missing_config_file_text(config_file: str | os.PathLike[str]) -> str:
+    """
+    the message of every command whose configuration file does not exist: the path, where it
+    comes from if that is GRUENBECK_CONFIG, the working directory if the path is relative,
+    and how to name another file
+    """
+    path = pathlib.Path(config_file)
+    environment = os.environ.get(CONFIG_FILE_ENV)
+    from_environment = bool(environment) and pathlib.Path(str(environment)) == path
+    where = [f"from {CONFIG_FILE_ENV}"] if from_environment else []
+    if not path.is_absolute():
+        where.append(f"relative to the working directory {pathlib.Path.cwd()}")
+    found = f" ({', '.join(where)})" if where else ""
+    remedy = (
+        f"correct {CONFIG_FILE_ENV} or use --config-file / -c"
+        if from_environment
+        else f"use --config-file / -c or set {CONFIG_FILE_ENV}"
+    )
+    return f"no configuration: {path} not found{found}; {remedy}"
 
 
 def add_config_file_option(parser: argparse.ArgumentParser) -> None:
@@ -420,7 +444,7 @@ def _read_soft_water_system(section: _Section | None) -> SoftWaterSystem | None:
     if section is None:
         return None
     count = len(section.problems)
-    host = section.text("host")
+    host = _read_host(section, "host")
     timeout = _read_timeout(section, "timeout")
     retries = _read_retries(section, DEVICE_RETRIES)
     retry_delay = _read_retry_delay(section, DEVICE_RETRY_DELAY)
@@ -433,6 +457,26 @@ def _read_soft_water_system(section: _Section | None) -> SoftWaterSystem | None:
         retries=typing.cast(int, retries),
         retry_delay=typing.cast(float, retry_delay),
     )
+
+
+def _read_host(section: _Section, key: str) -> str | None:
+    """
+    the host of the soft water system: a name or an IP address, optionally with ":<port>"
+
+    The URL is made as http://<host>/mux_http (gruenbeck.device), so a scheme or a path in the
+    value gives a wrong URL: "http://192.168.1.20" would ask the host "http" only after all
+    the repeated attempts, "192.168.1.20/" would ask the path "//mux_http".
+    """
+    host = section.text(key)
+    if host is not None and INVALID_HOST_CHARACTERS.search(host):
+        section.problem(
+            key,
+            host,
+            "expected a host name or IP address, optionally with ':<port>',"
+            " without 'http://' and without a path",
+        )
+        return None
+    return host
 
 
 def _read_timeout(section: _Section, key: str) -> float | None:

@@ -10,6 +10,7 @@ import re
 from html import escape
 
 from gruenbeck import report, report_sections
+from gruenbeck.device import DeviceStatus
 from gruenbeck.report import Day, DayStatus, Period, Report
 
 HTML_WIDTH = 640
@@ -38,6 +39,7 @@ NBSP = "\N{NO-BREAK SPACE}"
 DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 HTML_MUTED = "color:#6b7280;"
 HTML_RULE = "border-bottom:1px solid #e5e7eb;"
+HTML_H2 = '<h2 style="margin:24px 0 8px;font-size:16px;line-height:1.3;">'
 TABLE_COLUMNS = (
     ("Year", "left"),
     ("Period", "left"),
@@ -46,19 +48,31 @@ TABLE_COLUMNS = (
     ("Min", "right"),
     ("Max", "right"),
 )
+# the column of a table that compares (see Section.diffs), after "Mean"
+DIFF_COLUMN = ("Diff", "right")
+# the space left and right of a cell: narrow, so the seven columns fit a phone of 320 px
+CELL_SIDE = "2px"
 
 
-def format_html(stats: Report, notes: collections.abc.Sequence[str] = ()) -> str:
+def format_html(
+    stats: Report,
+    notes: collections.abc.Sequence[str] = (),
+    status: DeviceStatus | None = None,
+) -> str:
     """
     the statistics as HTML document for the data mail: the tables of format_text()
 
     The layout is a table of at most HTML_WIDTH pixels with inline CSS, so it works in mail
     programs; a style sheet in the head only adds the colors for a dark color scheme.
     :param notes: texts for the top of the page (e.g. that no data files are attached)
+    :param status: the state of the device, None if it was not asked (no block "Device")
     """
     sections = report_sections.sections(stats)
-    body = [_html_heading(f"in liters, run on {stats.today.isoformat()}")]
+    summary = report_sections.summary(stats, status)
+    body = [_html_heading(summary.run), _html_summary(summary)]
     body += [_html_paragraph(note) for note in notes]
+    if status is not None:
+        body.append(_html_device(report_sections.device_section(status)))
     for section in sections:
         body.append(_html_section(section))
     legend = report_sections.legend(sections)
@@ -70,10 +84,22 @@ def format_html(stats: Report, notes: collections.abc.Sequence[str] = ()) -> str
     return _html_document("".join(body))
 
 
-def format_failure_html(message: str, notes: collections.abc.Sequence[str] = ()) -> str:
-    """the HTML document of a data mail whose statistics could not be calculated"""
+def format_failure_html(
+    message: str,
+    notes: collections.abc.Sequence[str] = (),
+    status: DeviceStatus | None = None,
+) -> str:
+    """
+    the HTML document of a data mail whose statistics could not be calculated; the warnings
+    and the block of the device stay
+    """
+    device = None if status is None else report_sections.device_section(status)
     body = [_html_heading("statistics not available")]
+    if device is not None:
+        body += [_html_warning(warning) for warning in device.warnings]
     body += [_html_paragraph(note) for note in notes]
+    if device is not None:
+        body.append(_html_device(device))
     body.append(_html_paragraph(message))
     return _html_document("".join(body))
 
@@ -107,17 +133,53 @@ def _html_paragraph(text: str) -> str:
     return f'<p style="margin:8px 0;font-size:13px;">{escape(text).replace(chr(10), "<br>")}</p>'
 
 
-def _html_section(section: report_sections.Section) -> str:
-    heading = '<h2 style="margin:24px 0 8px;font-size:16px;line-height:1.3;">'
-    # a date is not broken at its hyphens on a narrow screen
-    title = DATE.sub(
-        lambda date: f'<span style="white-space:nowrap;">{date[0]}</span>', escape(section.title)
+def _nowrap(text: str) -> str:
+    """text (already escaped) that stays in one line, e.g. a date is not broken at its hyphens"""
+    return f'<span style="white-space:nowrap;">{text}</span>'
+
+
+def _nowrap_dates(text: str) -> str:
+    """a date is not broken at its hyphens on a narrow screen (text already escaped)"""
+    return DATE.sub(lambda date: _nowrap(date[0]), text)
+
+
+def _html_summary(summary: report_sections.Summary) -> str:
+    """the week at a glance: headline, comparisons, what the figures lack and warnings"""
+    parts = [
+        '<p style="margin:12px 0 4px;font-size:16px;font-weight:600;line-height:1.3;">'
+        f"{_nowrap_dates(escape(summary.headline))}</p>"
+    ]
+    parts += [
+        f'<p style="margin:2px 0;font-size:13px;">{escape(line)}</p>'
+        for line in summary.comparisons
+    ]
+    if summary.note:
+        parts.append(_html_warning(summary.note))
+    parts += [_html_warning(warning) for warning in summary.warnings]
+    return "".join(parts)
+
+
+def _html_warning(text: str) -> str:
+    """a line of plain text in the warning color"""
+    return (
+        f'<p class="gb-warn" style="margin:4px 0;font-size:12px;color:#b45309;">{escape(text)}</p>'
     )
-    parts = [f"{heading}{title}</h2>"]
+
+
+def _html_device(device: report_sections.DeviceSection) -> str:
+    """the block "Device": a heading and a line per value"""
+    lines = "".join(
+        f'<p style="margin:2px 0;font-size:13px;">{escape(line)}</p>' for line in device.lines
+    )
+    return f"{HTML_H2}{escape(report_sections.DEVICE_TITLE)}</h2>{lines}"
+
+
+def _html_section(section: report_sections.Section) -> str:
+    parts = [f"{HTML_H2}{_nowrap_dates(escape(section.title))}</h2>"]
     if section.daily is not None:
         parts.append(_html_days(section.daily))
     if section.periods:
-        parts.append(_html_table(section.periods))
+        parts.append(_html_table(section.periods, section.diffs))
     if section.note:
         parts.append(
             f'<p class="gb-muted" style="margin:6px 0;font-size:12px;{HTML_MUTED}">'
@@ -150,10 +212,15 @@ def _html_days(week: Period) -> str:
     )
 
 
-def _html_table(periods: collections.abc.Sequence[Period]) -> str:
+def _html_table(
+    periods: collections.abc.Sequence[Period], diffs: collections.abc.Sequence[str | None] | None
+) -> str:
+    columns = list(TABLE_COLUMNS)
+    if diffs is not None:
+        columns.insert(columns.index(("Mean", "right")) + 1, DIFF_COLUMN)
     heads = "".join(
         f'<th class="gb-head gb-rule" align="{align}" style="{_th_style(align)}">{name}</th>'
-        for name, align in TABLE_COLUMNS
+        for name, align in columns
     )
     rows = []
     for index, period in enumerate(periods):
@@ -168,22 +235,24 @@ def _html_table(periods: collections.abc.Sequence[Period]) -> str:
             mean = str(liters)
         values = [
             str(period.year),
-            f"{period.start:%m-%d}{NBSP}\N{EN DASH}{NBSP}{period.end:%m-%d}",
+            # on a narrow screen the line is broken after the dash, not within a date
+            f"{_nowrap(f'{period.start:%m-%d}')}{NBSP}\N{EN DASH} {_nowrap(f'{period.end:%m-%d}')}",
             total,
             mean,
+            *([] if diffs is None else [_html_diff(diffs[index])]),
             _html_extreme(period.minimum),
             _html_extreme(period.maximum),
         ]
         cells = "".join(
             f'<td class="gb-rule" align="{align}" style="{_td_style(align)}{weight}{rule}">'
             f"{value}</td>"
-            for (_, align), value in zip(TABLE_COLUMNS, values, strict=True)
+            for (_, align), value in zip(columns, values, strict=True)
         )
         rows.append(f"<tr>{cells}</tr>")
         if note:
             rows.append(
-                f'<tr><td class="gb-rule gb-warn" colspan="{len(TABLE_COLUMNS)}"'
-                f' style="padding:0 4px 6px;font-size:12px;color:#b45309;{HTML_RULE}">'
+                f'<tr><td class="gb-rule gb-warn" colspan="{len(columns)}"'
+                f' style="padding:0 {CELL_SIDE} 6px;font-size:12px;color:#b45309;{HTML_RULE}">'
                 f"{escape(note)}</td></tr>"
             )
     return (
@@ -192,10 +261,15 @@ def _html_table(periods: collections.abc.Sequence[Period]) -> str:
     )
 
 
+def _html_diff(diff: str | None) -> str:
+    """the cell of the column "Diff"; the number stays in one line with its percent sign"""
+    return "\N{EN DASH}" if diff is None else diff.replace(" ", NBSP)
+
+
 def _html_extreme(day: Day | None) -> str:
     if day is None or day.liters is None:
         return "\N{EN DASH}"
-    return f"{day.liters} {_muted(f'{day.date:%m-%d}', size=11)}"
+    return f"{day.liters} {_nowrap(_muted(f'{day.date:%m-%d}', size=11))}"
 
 
 def _muted(text: str, size: int | None = None, weight: int | None = None) -> str:
@@ -206,10 +280,10 @@ def _muted(text: str, size: int | None = None, weight: int | None = None) -> str
 
 def _th_style(align: str) -> str:
     return (
-        f"padding:6px 4px;font-size:12px;font-weight:600;text-align:{align};"
+        f"padding:6px {CELL_SIDE};font-size:12px;font-weight:600;text-align:{align};"
         f"background:#f9fafb;{HTML_RULE}"
     )
 
 
 def _td_style(align: str) -> str:
-    return f"padding:6px 4px;font-size:13px;line-height:1.3;text-align:{align};{HTML_RULE}"
+    return f"padding:6px {CELL_SIDE};font-size:13px;line-height:1.3;text-align:{align};{HTML_RULE}"

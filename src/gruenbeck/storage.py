@@ -3,6 +3,7 @@
 import collections.abc
 import csv
 import datetime
+import errno
 import logging
 import os
 import pathlib
@@ -41,6 +42,26 @@ def check_data_folder(data_folder: str | os.PathLike[str]) -> pathlib.Path:
     path_object = pathlib.Path(data_folder)
     path_object.mkdir(exist_ok=True)
     return path_object
+
+
+def inspect_data_folder(data_folder: str | os.PathLike[str]) -> bool:
+    """
+    what check_data_folder() and writing into the folder would meet, without creating anything
+    :return: True if the folder exists, False if check_data_folder() would create it
+    :raises FileNotFoundError: the parent folder does not exist
+    :raises FileExistsError: the path exists, but is no folder (e.g. a file)
+    :raises PermissionError: no permission to write into the folder (or to create it)
+    """
+    path_object = pathlib.Path(data_folder)
+    exists = path_object.is_dir()
+    if not exists and (path_object.exists() or path_object.is_symlink()):
+        raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), str(path_object))
+    written_to = path_object if exists else path_object.parent
+    if not written_to.is_dir():
+        raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), str(path_object))
+    if not os.access(written_to, os.W_OK | os.X_OK):
+        raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), str(written_to))
+    return exists
 
 
 def get_data_file(data_path: str | os.PathLike[str], prefix: str, year: int | str) -> pathlib.Path:
@@ -152,7 +173,7 @@ def write_data(
 
     # write into a temporary file next to the target and replace the target
     # afterwards, so an interruption never leaves a truncated data file
-    logger.info("data to write: %s", data)
+    logger.info("writing %d rows to %s", len(write_list), file_object.name)
     tmp_file = file_object.with_name(f".{file_object.name}.tmp")
     try:
         with tmp_file.open(mode="w", newline="", encoding="utf-8") as csv_out_file:

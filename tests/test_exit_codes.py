@@ -18,12 +18,15 @@ import typing
 import pytest
 import requests
 
-from gruenbeck import analysis, cli, collector, config, device, errors, mail, storage
+from gruenbeck import analysis, cli, collector, config, device, errors, mail, storage, version
 
 if typing.TYPE_CHECKING:
     from conftest import FakeSMTP
 
 MEMORY = [f"D_Y_2_{n}" for n in range(1, 15)]
+# the state of the device as it comes with the consumption: days of salt, days until
+# maintenance, exchanger in operation (in the order of the request)
+DEVICE_STATE = {"D_A_2_3": "99", "D_A_2_2": "118", "D_Y_13": "1"}
 TODAY = datetime.date(2026, 11, 23)
 # the real function, for the tests that send over the fake SMTP server instead of recording
 SEND_MAIL = mail.send_mail
@@ -72,7 +75,7 @@ def answers(
             if isinstance(item, BaseException):
                 raise item
             return item
-        return {"D_C_4_2": "16:00", **dict.fromkeys(MEMORY, "1")}
+        return {"D_C_4_2": "16:00", **dict.fromkeys(MEMORY, "1"), **DEVICE_STATE}
 
     monkeypatch.setattr(device, "get_data_from_mux_http", fetch)
     now = datetime.datetime.combine(TODAY, datetime.time(16, 0))
@@ -133,7 +136,7 @@ def test_the_device_is_asked_with_host_and_timeout_of_the_configuration(
         session: object = None,
     ) -> dict[str, str | None]:
         asked.append((host, timeout))
-        return {"D_C_4_2": "16:00", **dict.fromkeys(MEMORY, "1")}
+        return {"D_C_4_2": "16:00", **dict.fromkeys(MEMORY, "1"), **DEVICE_STATE}
 
     monkeypatch.setattr(device, "get_data_from_mux_http", fetch)
 
@@ -150,7 +153,8 @@ def test_missing_configuration_exits_with_1_without_mail(
     assert cli.collect(["-c", str(tmp_path / "missing.json"), "-e", str(tmp_path / "e.log")]) == 1
 
     assert mails == []
-    assert "no configuration: [Errno 2]" in (tmp_path / "e.log").read_text()
+    log = (tmp_path / "e.log").read_text()
+    assert f"ERROR - no configuration: {tmp_path / 'missing.json'} not found; " in log
 
 
 def test_unreadable_configuration_exits_with_1_and_is_logged_without_mail(
@@ -445,7 +449,7 @@ def test_unexpected_error_of_the_data_mail_is_logged_with_traceback_without_erro
     traceback_text = log.split(first, 1)[1]
     assert traceback_text.startswith("Traceback (most recent call last):\n")
     assert 'in boom\n    raise RuntimeError("boom")\nRuntimeError: boom\n' in traceback_text
-    assert subjects == ["[data collector] - gruenbeck"]
+    assert subjects == ["[data collector] - gruenbeck - week 47/2026: 7 l"]
 
 
 def test_expected_error_of_the_data_mail_is_logged_without_traceback(
@@ -460,11 +464,37 @@ def test_expected_error_of_the_data_mail_is_logged_without_traceback(
     assert collect() == 1
 
     lines = (tmp_path / "errors.log").read_text().splitlines()
-    assert [line.split(" - ", 3)[2:] for line in lines] == [
+    assert [line.split(" - ", 3)[2:] for line in lines if " - ERROR - " in line] == [
         ["ERROR", "mail sending failed: Authentication failed: (535, b'bad credentials')"],
         ["ERROR", "data was collected and stored, but email sending failed"],
     ]
+    assert "Traceback" not in "\n".join(lines)
     assert smtp.messages() == []
+
+
+def test_error_mail_with_a_refused_recipient_is_sent_and_warned_about(
+    collect: collections.abc.Callable[..., int],
+    monkeypatch: pytest.MonkeyPatch,
+    config_data: dict[str, typing.Any],
+    smtp: "FakeSMTP",
+    tmp_path: pathlib.Path,
+) -> None:
+    monkeypatch.setattr(mail, "send_mail", SEND_MAIL)
+    config_data["mail"]["recipients"] = ["one@example.com", "two@example.com"]
+    smtp.refused = {"two@example.com": (550, b"5.1.1 unknown user")}
+    del config_data["dataPath"]
+
+    assert collect() == 1
+
+    # the error mail is out for the other recipient: no failure of the error mail
+    assert len(smtp.messages()) == 1
+    log = (tmp_path / "errors.log").read_text()
+    assert (
+        " - WARNING - recipient two@example.com refused by the server (550 5.1.1 unknown user):"
+        " the mail went out to the others\n"
+    ) in log
+    assert "Error notification email sent" in log
+    assert "Failed to send error notification email" not in log
 
 
 def test_failed_error_mail_keeps_exit_code_1(
@@ -537,32 +567,59 @@ def test_errors_of_the_package_have_a_common_base_class() -> None:
 
 
 @pytest.mark.parametrize(
-    ("error", "message"),
+    "error",
     [
-        (FileNotFoundError(2, "No such file or directory", "c.json"), "no configuration: "),
-        (config.ConfigurationError(["no config parameter: 'dataPath'"]), ""),
-        (analysis.AnalysisError("no data files 'p_<year>.csv' in /data"), ""),
+        config.ConfigurationError(["no config parameter: 'dataPath'"]),
+        analysis.AnalysisError("no data files 'p_<year>.csv' in /data"),
     ],
-    ids=lambda value: type(value).__name__ if isinstance(value, Exception) else repr(value),
+    ids=lambda error: type(error).__name__,
 )
 def test_analyse_exits_with_1_and_the_message(
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-    error: Exception,
-    message: str,
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], error: Exception
 ) -> None:
-    def fail(config_file: object) -> typing.NoReturn:
+    def fail(config_file: object, **options: object) -> typing.NoReturn:
         raise error
 
     monkeypatch.setattr(analysis, "main", fail)
 
     assert cli.analyse(["-c", "c.json"]) == 1
 
-    assert capsys.readouterr().err == f"gruenbeck-analyse: {message}{error}\n"
+    assert capsys.readouterr().err == f"gruenbeck-analyse: {error}\n"
+
+
+def test_analyse_names_a_missing_configuration_file(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def fail(config_file: object, **options: object) -> typing.NoReturn:
+        raise FileNotFoundError(2, "No such file or directory", "c.json")
+
+    monkeypatch.setattr(analysis, "main", fail)
+
+    assert cli.analyse(["-c", "c.json"]) == 1
+
+    assert capsys.readouterr().err == (
+        "gruenbeck-analyse: no configuration: c.json not found (relative to the working"
+        f" directory {pathlib.Path.cwd()}); use --config-file / -c or set GRUENBECK_CONFIG\n"
+    )
+
+
+def test_analyse_names_the_command_in_a_warning_of_a_module(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def warn(config_file: object, **options: object) -> None:
+        logging.getLogger("gruenbeck.config").warning("unknown config parameter 'x' is ignored")
+
+    monkeypatch.setattr(analysis, "main", warn)
+
+    assert cli.analyse(["-c", "c.json"]) == 0
+
+    assert capsys.readouterr().err == (
+        "gruenbeck-analyse: warning: unknown config parameter 'x' is ignored\n"
+    )
 
 
 def test_analyse_exits_with_0(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(analysis, "main", lambda config_file: None)
+    monkeypatch.setattr(analysis, "main", lambda config_file, **options: None)
 
     assert cli.analyse([]) == 0
 
@@ -595,14 +652,53 @@ def test_importing_the_package_configures_no_logging() -> None:
     assert result.stdout == "0 [] []\n"
 
 
-def test_setup_logging_configures_the_package_logger(tmp_path: pathlib.Path) -> None:
-    cli.setup_logging(True, tmp_path / "errors.log")
+@pytest.mark.parametrize(
+    ("log_console", "console_level"), [(False, logging.WARNING), (True, logging.INFO)]
+)
+def test_setup_logging_configures_the_package_logger(
+    tmp_path: pathlib.Path, log_console: bool, console_level: int
+) -> None:
+    cli.setup_logging(log_console, tmp_path / "errors.log")
 
     assert cli.package_logger.level == logging.INFO
-    assert [type(h).__name__ for h in cli.package_logger.handlers] == [
-        "StreamHandler",
-        "RotatingFileHandler",
+    # stderr always has a handler (the journal of the service), the file takes INFO and above
+    assert [(type(h).__name__, h.level) for h in cli.package_logger.handlers] == [
+        ("StreamHandler", console_level),
+        ("RotatingFileHandler", logging.INFO),
     ]
+
+
+def test_log_file_of_a_successful_run_has_the_start_and_the_line_of_the_run(
+    collect: collections.abc.Callable[..., int],
+    tmp_path: pathlib.Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert collect() == 0
+
+    entries = [
+        line.split(" - ", 3)[2:] for line in (tmp_path / "errors.log").read_text().splitlines()
+    ]
+    # a good run has no warning and no error: nothing for stderr (the journal of the service)
+    assert {level for level, _ in entries} == {"INFO"}
+    messages = [message for _, message in entries]
+    assert messages[0] == f"run script: {sys.argv[0]}, version {version.get_version()}"
+    assert messages[-3].startswith("stored 14 days (2026-11-09 to 2026-11-22) in ")
+    assert messages[-2:] == ["mail sent successfully", "Data collection completed"]
+    assert capsys.readouterr().err == ""
+
+
+def test_failed_run_shows_its_error_on_stderr_without_option_l(
+    collect: collections.abc.Callable[..., int],
+    config_data: dict[str, typing.Any],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    del config_data["dataPath"]
+
+    assert collect() == 1
+
+    # the journal of the service: the error, none of the INFO lines of the run
+    (line,) = capsys.readouterr().err.splitlines()
+    assert " - gruenbeck.cli - ERROR - no config parameter: 'dataPath'" in line
 
 
 # --- the SMTP password from the credential of systemd (P009-S14) ---------------------

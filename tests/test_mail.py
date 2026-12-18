@@ -51,10 +51,17 @@ def send(
     mail.send_mail(settings, subject, text, attachments, html)
 
 
+def content_of(part: email.message.MIMEPart) -> typing.Any:
+    """the text of a body, the bytes of an attachment as they were sent"""
+    if part.get_content_disposition() == "attachment":
+        return part.get_payload(decode=True)
+    return part.get_content()
+
+
 def parts(message: email.message.EmailMessage) -> list[tuple[str, str | None, typing.Any]]:
     """(content type, filename, content) of every part of a multipart mail"""
     return [
-        (part.get_content_type(), part.get_filename(), part.get_content())
+        (part.get_content_type(), part.get_filename(), content_of(part))
         for part in message.iter_parts()
     ]
 
@@ -114,11 +121,46 @@ def test_mail_with_attachments_is_a_multipart_mail(
     # in the given order
     assert parts(message) == [
         ("text/plain", None, "your stored data\n"),
-        ("application/octet-stream", "gruenbeck_2025.csv", b"date,value\r\n2025-12-31,3\r\n"),
-        ("application/octet-stream", "gruenbeck_2026.csv", b"date,value\n2026-11-22,101\n"),
+        ("text/csv", "gruenbeck_2025.csv", b"date,value\r\n2025-12-31,3\r\n"),
+        ("text/csv", "gruenbeck_2026.csv", b"date,value\n2026-11-22,101\n"),
     ]
     attachment = list(message.iter_parts())[1]
     assert attachment["Content-Disposition"] == 'attachment; filename="gruenbeck_2025.csv"'
+
+
+def test_csv_files_are_text_csv_with_unchanged_bytes_and_others_are_octet_stream(
+    smtp: "FakeSMTP", tmp_path: pathlib.Path
+) -> None:
+    crlf = b"date,value\r\n2026-11-22,101\r\n"
+    lf = b"date,value\n2026-11-22,101\n"
+    files = {
+        "gruenbeck_2026.csv": crlf,
+        "UPPER.CSV": lf,
+        "notes.txt": b"a note",
+        "csv": b"no suffix",
+        "backup.csv.old": b"old",
+    }
+    for name, data in files.items():
+        (tmp_path / name).write_bytes(data)
+
+    send(attachments=[tmp_path / name for name in files])
+
+    (message,) = smtp.messages()
+    # the bytes arrive as they are on disk: CRLF stays CRLF, LF stays LF
+    assert parts(message)[1:] == [
+        ("text/csv", "gruenbeck_2026.csv", crlf),
+        ("text/csv", "UPPER.CSV", lf),
+        ("application/octet-stream", "notes.txt", b"a note"),
+        ("application/octet-stream", "csv", b"no suffix"),
+        ("application/octet-stream", "backup.csv.old", b"old"),
+    ]
+
+
+def test_attachment_type_by_the_suffix_of_the_name() -> None:
+    assert mail.attachment_type("gruenbeck_2026.csv") == ("text", "csv")
+    assert mail.attachment_type("data.CSV") == ("text", "csv")
+    assert mail.attachment_type("data.csv.zip") == ("application", "octet-stream")
+    assert mail.attachment_type("data") == ("application", "octet-stream")
 
 
 def test_attachments_can_be_any_iterable(smtp: "FakeSMTP", tmp_path: pathlib.Path) -> None:
@@ -145,8 +187,8 @@ def test_unreadable_attachment_is_named_in_the_text_and_logged(
     found = parts(message)
     assert [(kind, name) for kind, name, _ in found] == [
         ("text/plain", None),
-        ("application/octet-stream", "a.csv"),
-        ("application/octet-stream", "c.csv"),
+        ("text/csv", "a.csv"),
+        ("text/csv", "c.csv"),
     ]
     assert found[0][2].startswith("your stored data\n\nError attaching file b.csv: [Errno 21]")
     assert [(r.name, r.getMessage()[:28]) for r in caplog.records] == [
@@ -262,7 +304,7 @@ def test_both_connection_kinds_send_the_attachments(
 
     assert [connection["kind"] for connection in smtp.connections] == ["SMTP_SSL", "SMTP"]
     for message in smtp.messages():
-        assert parts(message)[1][:2] == ("application/octet-stream", "a.csv")
+        assert parts(message)[1][:2] == ("text/csv", "a.csv")
 
 
 # --- retries -------------------------------------------------------------------------
@@ -417,6 +459,87 @@ def test_other_errors_are_not_retried(
 # --- ending the session after the mail was accepted (P009-S2) ------------------------
 
 
+def test_refused_recipient_is_a_warning_and_the_mail_counts_as_sent(
+    smtp: "FakeSMTP", sleeps: list[float], caplog: pytest.LogCaptureFixture
+) -> None:
+    smtp.refused = {"two@example.com": (550, b"5.1.1 <two@example.com>: user unknown\n")}
+    caplog.set_level(logging.WARNING, logger="gruenbeck")
+
+    send()
+
+    # no error, no second attempt: the other recipient has the mail
+    (connection,) = smtp.connections
+    assert [call[0] for call in connection["calls"]] == SEND_STEPS
+    assert len(smtp.raw_messages()) == 1
+    assert sleeps == []
+    assert [(r.name, r.levelno, r.getMessage()) for r in caplog.records] == [
+        (
+            "gruenbeck.mail",
+            logging.WARNING,
+            "recipient two@example.com refused by the server"
+            " (550 5.1.1 <two@example.com>: user unknown): the mail went out to the others",
+        )
+    ]
+
+
+def test_every_refused_recipient_gets_a_warning_with_code_and_answer(
+    smtp: "FakeSMTP", caplog: pytest.LogCaptureFixture
+) -> None:
+    smtp.refused = {
+        "one@example.com": (452, b"4.2.2 mailbox full"),
+        "two@example.com": (550, "5.7.1 not allowed \N{WARNING SIGN}".encode()),
+    }
+    caplog.set_level(logging.WARNING, logger="gruenbeck")
+
+    send(settings_with(recipients=("one@example.com", "two@example.com", "three@example.com")))
+
+    assert [r.getMessage() for r in caplog.records] == [
+        "recipient one@example.com refused by the server (452 4.2.2 mailbox full):"
+        " the mail went out to the others",
+        "recipient two@example.com refused by the server (550 5.7.1 not allowed \N{WARNING SIGN}):"
+        " the mail went out to the others",
+    ]
+
+
+def test_answer_of_the_server_that_is_no_utf8_is_still_logged(
+    smtp: "FakeSMTP", caplog: pytest.LogCaptureFixture
+) -> None:
+    smtp.refused = {"two@example.com": (550, b"unknown user \xe4")}
+    caplog.set_level(logging.WARNING, logger="gruenbeck")
+
+    send()
+
+    assert [r.getMessage() for r in caplog.records] == [
+        "recipient two@example.com refused by the server (550 unknown user \ufffd):"
+        " the mail went out to the others"
+    ]
+
+
+def test_no_refused_recipient_gives_no_warning(
+    smtp: "FakeSMTP", caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.WARNING, logger="gruenbeck")
+
+    send()
+
+    assert caplog.records == []
+
+
+def test_all_recipients_refused_is_still_an_error(smtp: "FakeSMTP") -> None:
+    # smtplib raises only if the server refuses every recipient (see the permanent errors)
+    smtp.errors = [
+        (
+            "sendmail",
+            smtplib.SMTPRecipientsRefused(
+                {"one@example.com": (550, b"a"), "two@example.com": (550, b"b")}
+            ),
+        )
+    ]
+
+    with pytest.raises(mail.MailError, match="Email rejected"):
+        send()
+
+
 @pytest.mark.parametrize(
     "error",
     [
@@ -507,8 +630,8 @@ def test_mail_with_html_and_attachments_keeps_both_in_one_multipart_mixed_mail(
         ("text/html", HTML + "\n"),
     ]
     assert [(part.get_content_type(), part.get_filename()) for part in attachments] == [
-        ("application/octet-stream", "a.csv"),
-        ("application/octet-stream", "b.csv"),
+        ("text/csv", "a.csv"),
+        ("text/csv", "b.csv"),
     ]
 
 
@@ -577,4 +700,4 @@ def test_mail_without_html_stays_as_before(smtp: "FakeSMTP", tmp_path: pathlib.P
 
     (message,) = smtp.messages()
     assert message.get_content_type() == "multipart/mixed"
-    assert [kind for kind, _, _ in parts(message)] == ["text/plain", "application/octet-stream"]
+    assert [kind for kind, _, _ in parts(message)] == ["text/plain", "text/csv"]

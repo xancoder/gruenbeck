@@ -18,6 +18,8 @@ if typing.TYPE_CHECKING:
 
 TODAY = "2026-11-23"
 SUBJECT = "[data collector] - gruenbeck"
+# the subject of the data mail of the day: the week 47 of the files of `stored`
+WEEK_SUBJECT = f"{SUBJECT} - week 47/2026: 1100 l"
 
 
 def week(first: str, *values: int | str) -> dict[str, int | str]:
@@ -101,6 +103,8 @@ def test_output_files_are_what_the_data_mail_contains(
     assert run(stored, "--output-dir", str(output)) == 0
 
     assert sorted(path.name for path in output.iterdir()) == ["data-mail.html", "data-mail.txt"]
+    # the preview does not ask the device, so there is no block about it
+    assert "Device" not in (output / "data-mail.txt").read_text(encoding="utf-8")
     # the data collector sends the same day's mail: both parts are the files, line for line
     collector.send_data_mail(stored, stored.data_path, datetime.date.fromisoformat(TODAY))
     (message,) = smtp.messages()
@@ -143,12 +147,13 @@ def test_nothing_is_written_and_no_mail_is_sent_by_default(
     assert no_device == []
     out = capsys.readouterr().out.splitlines()
     assert out[0] == f"[*] data mail for the run on {TODAY} from {stored.data_path}"
-    assert out[1].startswith("[*] text: ")
-    assert out[2].startswith("[*] html: ")
-    assert "characters" in out[2]
+    assert out[1] == f"[*] subject: {WEEK_SUBJECT}"
+    assert out[2].startswith("[*] text: ")
+    assert out[3].startswith("[*] html: ")
+    assert "characters" in out[3]
     prefix = stored.data_file.prefix
-    assert out[3] == f"[*] attachments: {prefix}_2025.csv, {prefix}_2026.csv"
-    assert len(out) == 4
+    assert out[4] == f"[*] attachments: {prefix}_2025.csv, {prefix}_2026.csv"
+    assert len(out) == 5
 
 
 def test_send_to_sends_the_mail_to_that_address_only(
@@ -173,14 +178,15 @@ def test_send_to_sends_the_mail_to_that_address_only(
     (message,) = smtp.messages()
     assert message["To"] == "me@example.org"
     assert message["From"] == "sender@example.com"
-    assert message["Subject"] == f"[preview] {SUBJECT}"
+    # the subject of the data mail, with the prefix
+    assert message["Subject"] == f"[preview] {WEEK_SUBJECT}"
     assert [part.get_filename() for part in message.iter_attachments()] == [
         f"{prefix}_2025.csv",
         f"{prefix}_2026.csv",
     ]
     assert "Last week: week 47/2026, 2026-11-16 .. 2026-11-22" in text_of(message)
     assert "<table" in html_of(message)
-    assert f"[*] sent to me@example.org: [preview] {SUBJECT}" in capsys.readouterr().out
+    assert f"[*] sent to me@example.org: [preview] {WEEK_SUBJECT}" in capsys.readouterr().out
 
 
 def test_send_to_sends_what_the_data_mail_contains(
@@ -193,7 +199,9 @@ def test_send_to_sends_what_the_data_mail_contains(
     assert text_of(preview_mail) == text_of(data_mail)
     assert html_of(preview_mail) == html_of(data_mail)
     assert data_mail["To"] == "receiver@example.com"
-    assert data_mail["Subject"] == SUBJECT
+    # the same subject, the preview only has the prefix
+    assert data_mail["Subject"] == WEEK_SUBJECT
+    assert preview_mail["Subject"] == f"[preview] {WEEK_SUBJECT}"
 
 
 def test_today_moves_the_week(tmp_path: pathlib.Path, stored: config.Configuration) -> None:
@@ -202,9 +210,9 @@ def test_today_moves_the_week(tmp_path: pathlib.Path, stored: config.Configurati
 
     monday = (tmp_path / "monday" / "data-mail.txt").read_text(encoding="utf-8").splitlines()
     following = (tmp_path / "next" / "data-mail.txt").read_text(encoding="utf-8").splitlines()
-    assert "Water consumption in liters, run on 2026-11-23" in monday
+    assert "Run on 2026-11-23, all figures in liters." in monday
     assert "Last week: week 47/2026, 2026-11-16 .. 2026-11-22" in monday
-    assert "Water consumption in liters, run on 2026-11-30" in following
+    assert "Run on 2026-11-30, all figures in liters." in following
     assert "Last week: week 48/2026, 2026-11-23 .. 2026-11-29" in following
     assert "  Fri 2026-11-27      310" in following
 
@@ -217,7 +225,7 @@ def test_default_day_is_today(
     assert run(stored, "--output-dir", str(tmp_path), today=None) == 0
 
     text = (tmp_path / "data-mail.txt").read_text(encoding="utf-8")
-    assert "Water consumption in liters, run on 2026-11-30\n" in text
+    assert "Run on 2026-11-30, all figures in liters.\n" in text
 
 
 def test_output_dir_is_created(tmp_path: pathlib.Path, stored: config.Configuration) -> None:
@@ -244,7 +252,10 @@ def test_data_mail_without_html_writes_the_text_only(
     assert [path.name for path in (tmp_path / "out").iterdir()] == ["data-mail.txt"]
     captured = capsys.readouterr()
     assert "[*] html: none" in captured.out
-    assert "[!] no HTML part was made: data-mail.html is not written" in captured.err
+    assert (
+        "gruenbeck-preview-mail: warning: no HTML part was made: data-mail.html is not written"
+        in captured.err
+    )
 
 
 def test_failed_statistics_show_up_as_in_the_data_mail(
@@ -272,7 +283,12 @@ def test_folder_without_csv_files_says_so(
     assert run(loaded_config, "--output-dir", str(tmp_path / "preview")) == 0
 
     text = (tmp_path / "preview" / "data-mail.txt").read_text(encoding="utf-8")
-    assert text.startswith("your stored data\n\nNo data files found to attach.\n")
+    assert text.startswith(
+        "Week 47/2026 (2026-11-16 .. 2026-11-22): no values\n"
+        "  incomplete: 7 days without data\n\n"
+        "Run on 2026-11-23, all figures in liters.\n\n"
+        "No data files found to attach.\n"
+    )
 
 
 # --- errors: a message on stderr and exit code 1 -----------------------------------------
@@ -283,7 +299,7 @@ def test_missing_configuration_file_exits_with_1(
 ) -> None:
     assert preview.main(["-c", str(tmp_path / "missing.json")]) == 1
 
-    assert "[-] no configuration: " in capsys.readouterr().err
+    assert "gruenbeck-preview-mail: no configuration: " in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(
@@ -307,7 +323,7 @@ def test_invalid_configuration_exits_with_1(
 
     assert preview.main(["-c", str(config_file), "--output-dir", str(tmp_path / "out")]) == 1
 
-    assert "[-] invalid configuration: " in capsys.readouterr().err
+    assert "gruenbeck-preview-mail: invalid configuration: " in capsys.readouterr().err
     assert not (tmp_path / "out").exists()
     assert smtp.connections == []
 
@@ -350,7 +366,7 @@ def test_send_to_needs_the_password(
     assert run(open_config, "--send-to", "me@example.com") == 1
 
     err = capsys.readouterr().err
-    assert "[-] invalid configuration: no SMTP password: " in err
+    assert "gruenbeck-preview-mail: invalid configuration: no SMTP password: " in err
     assert smtp.connections == []
 
 
@@ -362,7 +378,7 @@ def test_unreadable_configuration_file_exits_with_1(
     assert preview.main(["-c", str(path)]) == 1
 
     captured = capsys.readouterr()
-    assert captured.err == f"[-] invalid configuration: {message}\n"
+    assert captured.err == f"gruenbeck-preview-mail: invalid configuration: {message}\n"
     assert captured.out == ""
 
 
@@ -374,7 +390,7 @@ def test_configuration_file_without_a_json_object_exits_with_1(
 
     assert preview.main(["-c", str(config_file)]) == 1
 
-    assert "[-] invalid configuration: " in capsys.readouterr().err
+    assert "gruenbeck-preview-mail: invalid configuration: " in capsys.readouterr().err
 
 
 def test_missing_data_folder_exits_with_1_and_is_not_created(
@@ -384,7 +400,10 @@ def test_missing_data_folder_exits_with_1_and_is_not_created(
 
     assert run(loaded_config, "--output-dir", str(tmp_path / "out")) == 1
 
-    assert "[-] data folder does not exist or is not a directory: " in capsys.readouterr().err
+    assert (
+        "gruenbeck-preview-mail: data folder does not exist or is not a directory: "
+        in capsys.readouterr().err
+    )
     assert not loaded_config.data_path.exists()
     assert not (tmp_path / "out").exists()
 
@@ -397,7 +416,9 @@ def test_failed_sending_exits_with_1(
     assert run(stored, "--send-to", "me@example.org") == 1
 
     captured = capsys.readouterr()
-    assert "[-] sending the mail failed: Authentication failed: " in captured.err
+    assert (
+        "gruenbeck-preview-mail: sending the mail failed: Authentication failed: " in captured.err
+    )
     assert "[*] sent to" not in captured.out
 
 
@@ -406,7 +427,10 @@ def test_invalid_address_exits_with_1(
 ) -> None:
     assert run(stored, "--send-to", "me@example.org\nBcc: other@example.org") == 1
 
-    assert "[-] sending the mail failed: Cannot build the email: " in capsys.readouterr().err
+    assert (
+        "gruenbeck-preview-mail: sending the mail failed: Cannot build the email: "
+        in capsys.readouterr().err
+    )
     assert smtp.connections == []
 
 
@@ -418,7 +442,9 @@ def test_output_dir_that_is_a_file_exits_with_1(
 
     assert run(stored, "--output-dir", str(blocker)) == 1
 
-    assert f"[-] cannot write the mail into {blocker}: " in capsys.readouterr().err
+    assert (
+        f"gruenbeck-preview-mail: cannot write the mail into {blocker}: " in capsys.readouterr().err
+    )
     assert blocker.read_text(encoding="utf-8") == "not a folder"
 
 
@@ -437,3 +463,19 @@ def test_invalid_options_are_a_usage_error(options: list[str]) -> None:
         preview.main(options)
 
     assert exit_info.value.code == 2
+
+
+def test_a_warning_of_a_module_names_the_command(
+    write_config: collections.abc.Callable[..., pathlib.Path],
+    config_data: dict[str, typing.Any],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    config_data["colour"] = "blue"
+    pathlib.Path(config_data["dataPath"]).mkdir()
+
+    assert preview.main(["-c", str(write_config(config_data))]) == 0
+
+    assert (
+        "gruenbeck-preview-mail: warning: unknown config parameter 'colour' is ignored\n"
+        in capsys.readouterr().err
+    )
