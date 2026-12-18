@@ -2,6 +2,7 @@
 
 import collections
 import datetime
+import html
 import html.parser
 import re
 import typing
@@ -119,6 +120,16 @@ class Page(html.parser.HTMLParser):
         """the rows with this number of cells of all tables"""
         return [row for table in self.tables for row in table if len(row) == columns]
 
+    def year_rows(self) -> list[list[str]]:
+        """the header and the rows of all tables of periods (without the notes below rows)"""
+        tables = [table for table in self.tables if table and table[0][:1] == ["Year"]]
+        return [row for table in tables for row in table if len(row) > 1]
+
+    def week_table(self) -> list[list[str]]:
+        """the two rows of the table of the days of the week: the days and their values"""
+        (table,) = [t for t in self.tables if t and t[0] and t[0][0].startswith("Mon ")]
+        return table
+
 
 def page_of(stored: Stored, today: datetime.date = MONDAY) -> tuple[Page, report.Report]:
     stats = stats_of(stored, today)
@@ -136,7 +147,7 @@ def test_a_mean_of_exactly_half_a_liter_is_rounded_up(
     # September 2026 has 30 days: 15 days with `low` and 15 with `high` liters
     page, _ = page_of(stored_days(D(2026, 9, 1), *[low, high] * 15), D(2026, 10, 5))
 
-    (row,) = [row for row in page.rows_of(6) if row[:2] == ["2026", f"09-01 {DASH} 09-30"]]
+    (row,) = [row for row in page.year_rows() if row[:2] == ["2026", f"09-01 {DASH} 09-30"]]
     assert row[2:4] == [total, mean]
 
 
@@ -200,11 +211,11 @@ def test_sections_are_the_ones_of_the_text() -> None:
 def test_tables_of_the_run_and_the_earlier_years() -> None:
     page, _ = page_of(full_data())
 
-    rows = page.rows_of(6)
-    assert rows[0] == ["Year", "Period", "Total", "Mean", "Min", "Max"]
+    rows = page.year_rows()
+    assert rows[0] == ["Year", "Period", "Total", "Mean", "Diff", "Min", "Max"]
     assert rows[1:3] == [
-        ["2026", "11-16 \N{EN DASH} 11-22", "1100", "157", "90 11-21", "300 11-20"],
-        ["2025", "11-17 \N{EN DASH} 11-23", "140", "20", "20 11-17", "20 11-17"],
+        ["2026", "11-16 \N{EN DASH} 11-22", "1100", "157", DASH, "90 11-21", "300 11-20"],
+        ["2025", "11-17 \N{EN DASH} 11-23", "140", "20", "+686 %", "20 11-17", "20 11-17"],
     ]
     # the earlier years as a whole
     assert ["2025", "01-01 \N{EN DASH} 12-31", "7300", "20", "20 01-01", "20 01-01"] in rows
@@ -213,7 +224,7 @@ def test_tables_of_the_run_and_the_earlier_years() -> None:
 def test_days_of_the_week_are_a_table_of_seven_columns() -> None:
     page, _ = page_of(full_data())
 
-    heads, values = page.rows_of(7)
+    heads, values = page.week_table()
     assert heads == [
         f"{name} 11-{day}" for name, day in zip(report.WEEKDAYS, range(16, 23), strict=True)
     ]
@@ -242,7 +253,7 @@ def test_html_has_the_rows_and_the_notes_of_the_text(stored: Stored) -> None:
     ]
     html_rows = [
         [row[0], row[1].replace(f" {DASH} ", ".."), *row[2:]]
-        for row in page.rows_of(6)
+        for row in page.year_rows()
         if re.fullmatch(r"\d{4}", row[0])
     ]
     # the text writes a dash for no value, the HTML an en dash
@@ -256,11 +267,13 @@ def test_html_has_the_rows_and_the_notes_of_the_text(stored: Stored) -> None:
     notes = [line.strip() for line in tables.splitlines() if line.strip().startswith("incomplete:")]
     html_notes = [row[0] for row in page.rows_of(1) if row[0].startswith("incomplete:")]
     assert html_notes == notes
-    # the notes about the earlier years that are left out (the text wraps them)
-    hints = r"\d+ earlier years? (?:is|are) not shown \([^)]*\)\."
-    assert re.findall(hints, report_html.format_html(stats)) == re.findall(
-        hints, " ".join(text.split())
-    )
+    # the notes about the earlier years that are left out, and the lines of the legend
+    hints = r"\d+ earlier years? not shown\."
+    document = report_html.format_html(stats)
+    assert re.findall(hints, document) == re.findall(hints, text)
+    for line in report_sections.legend(report_sections.sections(stats)):
+        assert html.escape(line) in document
+        assert line in " ".join(text.split())
 
 
 def test_interpolated_values_are_marked_and_explained() -> None:
@@ -269,9 +282,9 @@ def test_interpolated_values_are_marked_and_explained() -> None:
     document = report_html.format_html(stats_of(stored))
 
     page = Page(document)
-    _, values = page.rows_of(7)
+    _, values = page.week_table()
     assert values[:3] == ["100", "200*", "300"]
-    assert page.rows_of(6)[1][2:] == ["1800*", "257", "100 11-16", "300 11-18"]
+    assert page.year_rows()[1][2:] == ["1800*", "257", DASH, "100 11-16", "300 11-18"]
     assert "* includes interpolated days: a gap of up to 3 days between measured days" in document
     assert "Mean: liters per day with a value. Min and Max: measured days only." in document
 
@@ -290,7 +303,7 @@ def test_missing_days_and_incomplete_periods_are_named() -> None:
 
     page, _ = page_of(stored)
 
-    _, values = page.rows_of(7)
+    _, values = page.week_table()
     assert values == [
         f"{DASH} no data",
         f"{DASH} no data",
@@ -307,7 +320,7 @@ def test_missing_days_and_incomplete_periods_are_named() -> None:
 def test_period_without_values_has_dashes() -> None:
     page, _ = page_of({})
 
-    assert page.rows_of(6)[1] == ["2026", "11-16 \N{EN DASH} 11-22", DASH, DASH, DASH, DASH]
+    assert page.year_rows()[1] == ["2026", "11-16 \N{EN DASH} 11-22", *[DASH] * 5]
 
 
 def test_without_an_earlier_year_every_table_says_so() -> None:
@@ -321,20 +334,20 @@ def test_without_an_earlier_year_every_table_says_so() -> None:
 def test_long_history_has_at_most_five_earlier_years_per_table_and_says_what_is_left_out() -> None:
     page, stats = page_of(fill(D(2016, 12, 31), D(2026, 11, 22)))
 
-    years = [row[0] for row in page.rows_of(6) if re.fullmatch(r"\d{4}", row[0])]
+    years = [row[0] for row in page.year_rows() if re.fullmatch(r"\d{4}", row[0])]
     five = ["2025", "2024", "2023", "2022", "2021"]
     assert years == ["2026", *five] * 4 + five
     document = report_html.format_html(stats)
-    note = "earlier years are not shown (older than the latest 5, or with values on less than half"
-    assert document.count(f"4 {note} of the days).") == 4
-    assert document.count(f"5 {note} of the days).") == 1
+    assert document.count("4 earlier years not shown.</p>") == 4
+    assert document.count("5 earlier years not shown.</p>") == 1
+    assert document.count("Earlier years not shown: older than the latest 5") == 1
 
 
 def test_one_earlier_year_that_is_left_out_is_named_in_the_singular() -> None:
     document = report_html.format_html(stats_of(fill(D(2020, 1, 1), D(2026, 11, 22))))
 
-    assert document.count("1 earlier year is not shown (") == 5
-    assert "earlier years are not shown" not in document
+    assert document.count("1 earlier year not shown.</p>") == 5
+    assert "earlier years not shown" not in document
 
 
 def test_no_current_month_on_the_first_of_a_month_and_no_year_on_the_first_of_january() -> None:
@@ -426,7 +439,6 @@ def test_summary_is_at_the_top_above_the_notes_and_the_tables() -> None:
     page = Page(document)
     assert page.problems == []
     assert "Run on 2026-11-23, all figures in liters." in document
-    assert "-18 %" not in document
     for text in (
         "Week 47/2026 (",
         ": 1100 l, 157 l per day</p>",
@@ -478,3 +490,38 @@ def test_summary_without_comparison_and_note_is_one_line() -> None:
     assert "560 l, 80 l per day</p>" in document
     assert "against" not in document.split("Last week")[0]
     assert "gb-warn" not in document.split("Last week")[0].split("</style>")[1]
+
+
+# --- the column "Diff" (P017-S5) --------------------------------------------------------------
+
+
+def test_the_tables_that_compare_have_the_column_diff_and_the_years_table_has_not() -> None:
+    page, _ = page_of(full_data())
+
+    heads = [row for row in page.year_rows() if row[0] == "Year"]
+    compared = ["Year", "Period", "Total", "Mean", "Diff", "Min", "Max"]
+    assert heads == [compared] * 4 + [["Year", "Period", "Total", "Mean", "Min", "Max"]]
+
+
+def test_the_note_of_an_incomplete_period_spans_all_columns_of_its_table() -> None:
+    document = report_html.format_html(stats_of(with_gaps()))
+
+    spans = re.findall(r'colspan="(\d)"', document)
+    assert set(spans) == {"6", "7"}
+    page = Page(document)
+    assert page.problems == []
+
+
+def test_a_deviation_is_one_word_and_the_dates_in_the_cells_do_not_break() -> None:
+    document = report_html.format_html(stats_of(full_data()))
+
+    assert f"+686{NBSP}%</td>" in document
+    assert (
+        f'<span style="white-space:nowrap;">11-16</span>{NBSP}{DASH} '
+        '<span style="white-space:nowrap;">11-22</span></td>'
+    ) in document
+    # the day of the minimum and maximum: a line break only between the value and the day
+    assert (
+        '300 <span style="white-space:nowrap;"><span class="gb-muted" '
+        'style="font-size:11px;color:#6b7280;">11-20</span></span></td>'
+    ) in document

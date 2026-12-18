@@ -46,6 +46,10 @@ TABLE_COLUMNS = (
     ("Min", "right"),
     ("Max", "right"),
 )
+# the column of a table that compares (see Section.diffs), after "Mean"
+DIFF_COLUMN = ("Diff", "right")
+# the space left and right of a cell: narrow, so the seven columns fit a phone of 320 px
+CELL_SIDE = "2px"
 
 
 def format_html(stats: Report, notes: collections.abc.Sequence[str] = ()) -> str:
@@ -108,9 +112,14 @@ def _html_paragraph(text: str) -> str:
     return f'<p style="margin:8px 0;font-size:13px;">{escape(text).replace(chr(10), "<br>")}</p>'
 
 
+def _nowrap(text: str) -> str:
+    """text (already escaped) that stays in one line, e.g. a date is not broken at its hyphens"""
+    return f'<span style="white-space:nowrap;">{text}</span>'
+
+
 def _nowrap_dates(text: str) -> str:
     """a date is not broken at its hyphens on a narrow screen (text already escaped)"""
-    return DATE.sub(lambda date: f'<span style="white-space:nowrap;">{date[0]}</span>', text)
+    return DATE.sub(lambda date: _nowrap(date[0]), text)
 
 
 def _html_summary(summary: report_sections.Summary) -> str:
@@ -137,7 +146,7 @@ def _html_section(section: report_sections.Section) -> str:
     if section.daily is not None:
         parts.append(_html_days(section.daily))
     if section.periods:
-        parts.append(_html_table(section.periods))
+        parts.append(_html_table(section.periods, section.diffs))
     if section.note:
         parts.append(
             f'<p class="gb-muted" style="margin:6px 0;font-size:12px;{HTML_MUTED}">'
@@ -170,10 +179,15 @@ def _html_days(week: Period) -> str:
     )
 
 
-def _html_table(periods: collections.abc.Sequence[Period]) -> str:
+def _html_table(
+    periods: collections.abc.Sequence[Period], diffs: collections.abc.Sequence[str | None] | None
+) -> str:
+    columns = list(TABLE_COLUMNS)
+    if diffs is not None:
+        columns.insert(columns.index(("Mean", "right")) + 1, DIFF_COLUMN)
     heads = "".join(
         f'<th class="gb-head gb-rule" align="{align}" style="{_th_style(align)}">{name}</th>'
-        for name, align in TABLE_COLUMNS
+        for name, align in columns
     )
     rows = []
     for index, period in enumerate(periods):
@@ -188,22 +202,24 @@ def _html_table(periods: collections.abc.Sequence[Period]) -> str:
             mean = str(liters)
         values = [
             str(period.year),
-            f"{period.start:%m-%d}{NBSP}\N{EN DASH}{NBSP}{period.end:%m-%d}",
+            # on a narrow screen the line is broken after the dash, not within a date
+            f"{_nowrap(f'{period.start:%m-%d}')}{NBSP}\N{EN DASH} {_nowrap(f'{period.end:%m-%d}')}",
             total,
             mean,
+            *([] if diffs is None else [_html_diff(diffs[index])]),
             _html_extreme(period.minimum),
             _html_extreme(period.maximum),
         ]
         cells = "".join(
             f'<td class="gb-rule" align="{align}" style="{_td_style(align)}{weight}{rule}">'
             f"{value}</td>"
-            for (_, align), value in zip(TABLE_COLUMNS, values, strict=True)
+            for (_, align), value in zip(columns, values, strict=True)
         )
         rows.append(f"<tr>{cells}</tr>")
         if note:
             rows.append(
-                f'<tr><td class="gb-rule gb-warn" colspan="{len(TABLE_COLUMNS)}"'
-                f' style="padding:0 4px 6px;font-size:12px;color:#b45309;{HTML_RULE}">'
+                f'<tr><td class="gb-rule gb-warn" colspan="{len(columns)}"'
+                f' style="padding:0 {CELL_SIDE} 6px;font-size:12px;color:#b45309;{HTML_RULE}">'
                 f"{escape(note)}</td></tr>"
             )
     return (
@@ -212,10 +228,15 @@ def _html_table(periods: collections.abc.Sequence[Period]) -> str:
     )
 
 
+def _html_diff(diff: str | None) -> str:
+    """the cell of the column "Diff"; the number stays in one line with its percent sign"""
+    return "\N{EN DASH}" if diff is None else diff.replace(" ", NBSP)
+
+
 def _html_extreme(day: Day | None) -> str:
     if day is None or day.liters is None:
         return "\N{EN DASH}"
-    return f"{day.liters} {_muted(f'{day.date:%m-%d}', size=11)}"
+    return f"{day.liters} {_nowrap(_muted(f'{day.date:%m-%d}', size=11))}"
 
 
 def _muted(text: str, size: int | None = None, weight: int | None = None) -> str:
@@ -226,10 +247,10 @@ def _muted(text: str, size: int | None = None, weight: int | None = None) -> str
 
 def _th_style(align: str) -> str:
     return (
-        f"padding:6px 4px;font-size:12px;font-weight:600;text-align:{align};"
+        f"padding:6px {CELL_SIDE};font-size:12px;font-weight:600;text-align:{align};"
         f"background:#f9fafb;{HTML_RULE}"
     )
 
 
 def _td_style(align: str) -> str:
-    return f"padding:6px 4px;font-size:13px;line-height:1.3;text-align:{align};{HTML_RULE}"
+    return f"padding:6px {CELL_SIDE};font-size:13px;line-height:1.3;text-align:{align};{HTML_RULE}"

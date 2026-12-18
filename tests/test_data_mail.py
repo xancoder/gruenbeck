@@ -104,8 +104,8 @@ def test_data_mail_has_the_statistics_in_the_text_and_the_csv_files_attached(
     lines = text.splitlines()
     assert "Last week: week 47/2026, 2026-11-16 .. 2026-11-22" in lines
     assert "  Fri 2026-11-20      300" in lines
-    assert "2026  11-16..11-22     1100     157     90 11-21    300 11-20" in lines
-    assert "2025  11-17..11-23      350      50     50 11-17     50 11-17" in lines
+    assert "2026  11-16..11-22     1100     157        -     90 11-21    300 11-20" in lines
+    assert "2025  11-17..11-23      350      50   +214 %     50 11-17     50 11-17" in lines
     assert attachments == [f"{prefix}_2025.csv", f"{prefix}_2026.csv"]
     assert warnings() == []
 
@@ -154,7 +154,7 @@ def test_data_mail_marks_interpolated_and_missing_days(
     assert "  Tue 2026-11-17      200*" in lines
     assert "  Thu 2026-11-19        -   missing" in lines
     assert "  Sun 2026-11-22        -   missing" in lines
-    assert "2026  11-16..11-22      600*    200    100 11-16    300 11-18" in lines
+    assert "2026  11-16..11-22      600*    200        -    100 11-16    300 11-18" in lines
     assert "      incomplete: 4 days missing" in lines
     assert "* includes interpolated days: a gap of up to 3 days between measured days is" in lines
 
@@ -196,8 +196,11 @@ def test_data_mail_with_a_long_history_compares_with_the_latest_five_years(
         "2022",
         "2021",
     ]
-    assert " ".join(text.split()).count("4 earlier years are not shown (") == 5
-    assert html_of(smtp).count("4 earlier years are not shown (") == 5
+    assert text.splitlines().count("4 earlier years not shown.") == 5
+    assert html_of(smtp).count("4 earlier years not shown.") == 5
+    # why, once in the legend of each part
+    assert " ".join(text.split()).count("Earlier years not shown: older than the latest 5") == 1
+    assert html_of(smtp).count("Earlier years not shown: older than the latest 5") == 1
     # the data files of all years are still attached
     assert len(attachments) == 10
 
@@ -417,7 +420,10 @@ def test_data_mail_is_text_and_html_without_images_and_the_csv_files(
     text, document = (part.get_content() for part in alternative.iter_parts())
     # the text as before; the HTML has the same tables
     assert text.startswith("Week 47/2026 (2026-11-16 .. 2026-11-22): 1100 l, 157 l per day\n")
-    assert "2026  11-16..11-22     1100     157     90 11-21    300 11-20" in text.splitlines()
+    assert (
+        "2026  11-16..11-22     1100     157        -     90 11-21    300 11-20"
+        in text.splitlines()
+    )
     assert document.startswith("<!DOCTYPE html>")
     assert re.findall(r"<td [^>]*>1100</td>", document)
     # no chart (P012-S1): no SVG, no image and no address of an external resource

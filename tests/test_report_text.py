@@ -17,6 +17,11 @@ LEGEND_INTERPOLATED = (
     "  filled with a straight line (whole liters), not stored in the data files."
 )
 LEGEND_BASIS = "Mean: liters per day with a value. Min and Max: measured days only."
+LEGEND_DIFF = "Diff: -18 % means the mean per day is 18 % lower now than in that year."
+LEGEND_OMITTED = (
+    "Earlier years not shown: older than the latest 5, or with values on less than half of the"
+    " days."
+)
 
 
 def stored_days(start: datetime.date, *values: int | str | None) -> Stored:
@@ -67,31 +72,31 @@ Last week: week 47/2026, 2026-11-16 .. 2026-11-22
   Sat 2026-11-21       90
   Sun 2026-11-22      140
 
-Year  Period          Total    Mean          Min          Max
-----  ------------  --------  -----  -----------  -----------
-2026  11-16..11-22     1100     157     90 11-21    300 11-20
-2025  11-17..11-23      140      20     20 11-17     20 11-17
+Year  Period          Total    Mean     Diff          Min          Max
+----  ------------  --------  -----  -------  -----------  -----------
+2026  11-16..11-22     1100     157        -     90 11-21    300 11-20
+2025  11-17..11-23      140      20   +686 %     20 11-17     20 11-17
 
 Current month so far: 2026-11-01 .. 2026-11-22
 
-Year  Period          Total    Mean          Min          Max
-----  ------------  --------  -----  -----------  -----------
-2026  11-01..11-22     1550      70     30 11-01    300 11-20
-2025  11-01..11-22      440      20     20 11-01     20 11-01
+Year  Period          Total    Mean     Diff          Min          Max
+----  ------------  --------  -----  -------  -----------  -----------
+2026  11-01..11-22     1550      70        -     30 11-01    300 11-20
+2025  11-01..11-22      440      20   +252 %     20 11-01     20 11-01
 
 Last month: 2026-10-01 .. 2026-10-31
 
-Year  Period          Total    Mean          Min          Max
-----  ------------  --------  -----  -----------  -----------
-2026  10-01..10-31      930      30     30 10-01     30 10-01
-2025  10-01..10-31      620      20     20 10-01     20 10-01
+Year  Period          Total    Mean     Diff          Min          Max
+----  ------------  --------  -----  -------  -----------  -----------
+2026  10-01..10-31      930      30        -     30 10-01     30 10-01
+2025  10-01..10-31      620      20    +50 %     20 10-01     20 10-01
 
 Year so far: 2026-01-01 .. 2026-11-22
 
-Year  Period          Total    Mean          Min          Max
-----  ------------  --------  -----  -----------  -----------
-2026  01-01..11-22    10670      33     30 01-01    300 11-20
-2025  01-01..11-22     6520      20     20 01-01     20 01-01
+Year  Period          Total    Mean     Diff          Min          Max
+----  ------------  --------  -----  -------  -----------  -----------
+2026  01-01..11-22    10670      33        -     30 01-01    300 11-20
+2025  01-01..11-22     6520      20    +64 %     20 01-01     20 01-01
 
 Earlier years as a whole
 
@@ -100,6 +105,7 @@ Year  Period          Total    Mean          Min          Max
 2025  01-01..12-31     7300      20     20 01-01     20 01-01
 
 Mean: liters per day with a value. Min and Max: measured days only.
+Diff: -18 % means the mean per day is 18 % lower now than in that year.
 """
     )
 
@@ -113,15 +119,15 @@ def test_interpolated_days_are_marked_and_explained() -> None:
     assert "  Tue 2026-11-17      200*" in lines
     assert "  Wed 2026-11-18      300" in lines
     # the total of the period has the mark, minimum and maximum are measured days
-    assert "2026  11-16..11-22     1800*    257    100 11-16    300 11-18" in lines
-    assert text.endswith(f"{LEGEND_INTERPOLATED}\n{LEGEND_BASIS}\n")
+    assert "2026  11-16..11-22     1800*    257        -    100 11-16    300 11-18" in lines
+    assert text.endswith(f"{LEGEND_INTERPOLATED}\n{LEGEND_BASIS}\n{LEGEND_DIFF}\n")
 
 
 def test_without_interpolated_days_there_is_no_mark_and_no_legend_of_it() -> None:
     text = text_of(full_data())
 
     assert "*" not in text
-    assert text.endswith(f"\n\n{LEGEND_BASIS}\n")
+    assert text.endswith(f"\n\n{LEGEND_BASIS}\n{LEGEND_DIFF}\n")
 
 
 def test_missing_days_are_listed_and_the_period_is_incomplete() -> None:
@@ -132,7 +138,7 @@ def test_missing_days_are_listed_and_the_period_is_incomplete() -> None:
     assert "  Thu 2026-11-19        -   missing" in lines
     assert "  Sun 2026-11-22        -   missing" in lines
     assert lines[
-        lines.index("2026  11-16..11-22      600*    200    100 11-16    300 11-18") + 1
+        lines.index("2026  11-16..11-22      600*    200        -    100 11-16    300 11-18") + 1
     ] == ("      incomplete: 4 days missing")
 
 
@@ -179,22 +185,24 @@ def test_long_history_has_at_most_five_earlier_years_per_table() -> None:
     assert years == ["2026", *five] * 4 + five
     assert "2016" not in text
     assert "2017" not in text
-    # the note is wrapped and says how many years are left out
-    flat = " ".join(text.split())
-    note = "earlier years are not shown (older than the latest 5, or with values on less than half"
-    assert flat.count(f"4 {note} of the days).") == 4
-    assert flat.count(f"5 {note} of the days).") == 1
-    assert "\n4 earlier years are not shown (older than the latest 5, or with values on less\n" in (
-        text
+    # a short note below each table says how many years are left out ...
+    assert lines.count("4 earlier years not shown.") == 4
+    assert lines.count("5 earlier years not shown.") == 1
+    # ... and the legend says why, once (wrapped)
+    assert " ".join(text.split()).count(LEGEND_OMITTED) == 1
+    assert text.endswith(
+        "\nEarlier years not shown: older than the latest 5, or with values on less than\n"
+        "  half of the days.\n"
     )
 
 
 def test_one_earlier_year_that_is_left_out_is_named_in_the_singular() -> None:
     text = text_of(fill(D(2020, 1, 1), D(2026, 11, 22)))
 
-    flat = " ".join(text.split())
-    assert flat.count("1 earlier year is not shown (") == 5
-    assert "earlier years are not shown" not in flat
+    lines = text.splitlines()
+    assert lines.count("1 earlier year not shown.") == 5
+    assert "earlier years not shown" not in text
+    assert " ".join(text.split()).count(LEGEND_OMITTED) == 1
     assert "2020" not in text
 
 
@@ -219,7 +227,7 @@ def test_the_period_of_the_run_is_listed_with_few_values() -> None:
     text = text_of(stored_days(D(2026, 11, 20), 100, 100, 100))
 
     lines = text.splitlines()
-    assert "2026  11-16..11-22      300     100    100 11-20    100 11-20" in lines
+    assert "2026  11-16..11-22      300     100        -    100 11-20    100 11-20" in lines
     assert "      incomplete: 4 days without data" in lines
     assert text.count("No earlier year has enough values for this period.") == 4
 
@@ -260,7 +268,7 @@ def test_a_period_without_values_has_dashes() -> None:
 
     lines = text.splitlines()
     assert "  Sun 2026-11-22        -   no data" in lines
-    assert "2026  11-16..11-22        -       -            -            -" in lines
+    assert "2026  11-16..11-22        -       -        -            -            -" in lines
     assert "      incomplete: 7 days without data" in lines
 
 
@@ -286,7 +294,10 @@ def test_week_over_the_new_year_is_named_by_its_calendar_week() -> None:
     text = text_of(fill(D(2026, 1, 1), D(2027, 1, 3)), D(2027, 1, 4))
 
     assert "Last week: week 53/2026, 2026-12-28 .. 2027-01-03" in text
-    assert "2026  12-28..01-03       70      10     10 12-28     10 12-28" in text.splitlines()
+    assert (
+        "2026  12-28..01-03       70      10        -     10 12-28     10 12-28"
+        in text.splitlines()
+    )
 
 
 def with_gaps() -> Stored:
@@ -318,16 +329,19 @@ def test_text_is_ascii_with_short_lines_and_aligned_columns(stored: Stored) -> N
     assert text.isascii()
     assert text.endswith("\n")
     assert all(len(line) <= 78 for line in lines)
-    rows = [line for line in lines if re.match(r"\d{4}  \d\d-\d\d\.\.", line)]
+    headers = [line for line in lines if line.startswith("Year  ")]
+    rules = [line for line in lines if line.startswith("----")]
+    assert [len(line) for line in rules] == [len(line) for line in headers]
+    width = 0
+    rows = []
+    for line in lines:
+        if line.startswith("Year  "):
+            width = len(line)
+        elif re.match(r"\d{4}  \d\d-\d\d\.\.", line):
+            rows.append(line)
+            # no row is wider than the header (a dash for the maximum ends it earlier)
+            assert len(line) <= width
     assert rows
-    # no row is wider than the rule below the header (a dash for the maximum ends it earlier)
-    assert all(len(line) <= len(report_text.TABLE_RULE) for line in rows)
-    assert all(
-        len(line) == len(report_text.TABLE_RULE) for line in lines if line.startswith("Year  ")
-    )
-    assert all(
-        len(line) == len(report_text.TABLE_RULE) for line in lines if line.startswith("----")
-    )
 
 
 # --- the summary at the top (P017-S4) ---------------------------------------------------------
@@ -398,3 +412,45 @@ def test_summary_of_a_week_without_a_value() -> None:
         "\n"
         "Run on 2026-11-23, all figures in liters.\n"
     )
+
+
+# --- the column "Diff" (P017-S5) --------------------------------------------------------------
+
+
+def test_the_tables_that_compare_have_the_column_diff_and_the_years_table_has_not() -> None:
+    lines = text_of(full_data()).splitlines()
+
+    headers = [line.split() for line in lines if line.startswith("Year  ")]
+    compared = ["Year", "Period", "Total", "Mean", "Diff", "Min", "Max"]
+    assert headers == [compared] * 4 + [["Year", "Period", "Total", "Mean", "Min", "Max"]]
+
+
+def test_a_row_without_a_mean_or_with_an_earlier_mean_of_0_has_a_dash() -> None:
+    # 2025 has a mean of 0 l, 2024 one of 100 l; the week of 2026 has no value
+    stored = {
+        **fill(D(2025, 11, 17), D(2025, 11, 23), 0),
+        **fill(D(2024, 11, 18), D(2024, 11, 24), 100),
+    }
+
+    lines = text_of(stored).splitlines()
+
+    week = lines[lines.index("Last week: week 47/2026, 2026-11-16 .. 2026-11-22") :]
+    rows = [line.split() for line in week if re.match(r"\d{4}  ", line)][:3]
+    assert [row[:5] for row in rows] == [
+        ["2026", "11-16..11-22", "-", "-", "-"],
+        ["2025", "11-17..11-23", "0", "0", "-"],
+        ["2024", "11-18..11-24", "700", "100", "-"],
+    ]
+
+
+def test_a_huge_deviation_widens_its_row_but_stays_within_78_characters() -> None:
+    # 1 l in the week of the earlier year against 10000 l per day now: +6999900 %
+    stored = {
+        **stored_days(D(2025, 11, 17), 1, 0, 0, 0, 0, 0, 0),
+        **stored_days(WEEK_START, *[10000] * 7),
+    }
+
+    text = text_of(stored)
+
+    assert "+6999900 %" in text
+    assert all(len(line) <= 78 for line in text.splitlines())

@@ -192,21 +192,32 @@ The statistics cover, for the day of the run:
 | Year so far | 1 January up to yesterday; left out on 1 January |
 | Earlier years as a whole | the earlier years, each from 1 January to 31 December (with the limits below) |
 
-Each of the first four parts is compared with the same period of the earlier years, latest year first: the calendar week with the same number (ISO week; week 53 only in years that have one), the same days of the month, the same days of the year (29 February counts only in leap years, so an earlier year ends at 28 February if the year of the run does not have the 29th), and for the last month the complete month. The table shows total, mean per day, and the minimum and maximum with their day (`MM-DD`):
+Each of the first four parts is compared with the same period of the earlier years, latest year first: the calendar week with the same number (ISO week; week 53 only in years that have one), the same days of the month, the same days of the year (29 February counts only in leap years, so an earlier year ends at 28 February if the year of the run does not have the 29th), and for the last month the complete month. The table shows total, mean per day, the deviation (`Diff`), and the minimum and maximum with their day (`MM-DD`):
 
 ```text
-Year  Period          Total    Mean          Min          Max
-----  ------------  --------  -----  -----------  -----------
-2026  11-16..11-22     1100     157     90 11-21    300 11-20
-2025  11-17..11-23      140      20     20 11-17     20 11-17
+Year  Period          Total    Mean     Diff          Min          Max
+----  ------------  --------  -----  -------  -----------  -----------
+2026  11-16..11-22     1100     157        -     90 11-21    300 11-20
+2025  11-17..11-23      140      20   +686 %     20 11-17     20 11-17
 ```
+
+`Diff` compares the mean per day of the period of the run with the mean per day of the year of the row, in whole percent rounded half up: `-18 %` says that 18 % less water was used per day now than in that year. The row of the run has `-`, and so does a row for which it cannot be calculated (a side without a value, or an earlier mean of 0 l per day). The table "Earlier years as a whole" has no such column.
 
 The comparisons stay short with two limits (constants `MIN_COVERAGE` and `MAX_COMPARED_YEARS` in `src/gruenbeck/report.py`, not configuration keys):
 
 - An earlier period is only shown if at least **half of its days have a value** (measured or interpolated): 4 of 7 days for a week, 183 of 365 or 366 days for a year. An earlier year with fewer values is left out, and so is an earlier year without any value in the period. The period of the run itself is always shown, however few values it has.
 - Of the earlier years that remain, each table shows **at most the 5 latest**.
 
-A note below the table says how many earlier years with values in the period are left out, e.g. `4 earlier years are not shown (older than the latest 5, or with values on less than half of the days).` If no earlier year is left to show, the note is `No earlier year has enough values for this period.`
+A note below the table says how many earlier years with values in the period are left out, e.g. `4 earlier years not shown.`; the legend below the tables says once why (older than the latest 5, or with values on less than half of the days). If no earlier year is left to show, the note is `No earlier year has enough values for this period.`
+
+The legend explains `Mean`, `Min` and `Max`, the column `Diff`, and, only if they occur, the mark `*` and the years that are left out:
+
+```text
+Mean: liters per day with a value. Min and Max: measured days only.
+Diff: -18 % means the mean per day is 18 % lower now than in that year.
+Earlier years not shown: older than the latest 5, or with values on less than
+  half of the days.
+```
 
 #### missing values and interpolation
 

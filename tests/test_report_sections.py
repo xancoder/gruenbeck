@@ -96,17 +96,21 @@ def test_note_if_no_earlier_year_has_enough_values() -> None:
 @pytest.mark.parametrize(
     ("first_year", "note"),
     [
-        (2020, "1 earlier year is not shown (older than the latest 5, or with values on less"),
-        (2018, "3 earlier years are not shown (older than the latest 5, or with values on less"),
+        (2020, "1 earlier year not shown."),
+        (2018, "3 earlier years not shown."),
     ],
 )
 def test_note_about_the_earlier_years_that_are_left_out(first_year: int, note: str) -> None:
     found = sections_of(fill(D(first_year, 1, 1), D(2026, 11, 22)), D(2026, 11, 23))
 
-    assert found[-1].note is not None
-    assert found[-1].note.startswith(note)
-    assert found[-1].note.endswith(" than half of the days).")
+    assert found[-1].note == note
+    assert found[-1].omitted == 2021 - first_year
     assert len(found[-1].periods) == 5
+    # the reason is in the legend
+    assert report_sections.legend(found)[-1] == (
+        "Earlier years not shown: older than the latest 5, or with values on less than half of"
+        " the days."
+    )
 
 
 @pytest.mark.parametrize(
@@ -170,11 +174,12 @@ def test_legend_explains_interpolated_days_only_if_a_shown_period_has_some() -> 
     plain = report_sections.legend(sections_of(complete, D(2026, 11, 23)))
     explained = report_sections.legend(sections_of(with_gap, D(2026, 11, 23)))
 
-    assert plain == [report_sections.LEGEND_BASIS]
+    assert plain == [report_sections.LEGEND_BASIS, report_sections.LEGEND_DIFF]
     assert explained == [
         "* includes interpolated days: a gap of up to 3 days between measured days is filled"
         " with a straight line (whole liters), not stored in the data files.",
         report_sections.LEGEND_BASIS,
+        report_sections.LEGEND_DIFF,
     ]
 
 
@@ -341,3 +346,71 @@ def test_week_over_the_new_year_is_named_by_its_iso_year_in_the_summary_and_the_
         "Week 1/2026 (2025-12-29 .. 2026-01-04)"
     )
     assert report_sections.subject_suffix(stats) == "week 1/2026: 70 l"
+
+
+# --- the column "Diff" of the tables (P017-S5) ------------------------------------------------
+
+
+def diffs_of_the_week(*years: Stored) -> tuple[str | None, ...] | None:
+    stored: Stored = {}
+    for year in years:
+        stored.update(year)
+    return sections_of(stored, D(2026, 11, 23))[0].diffs
+
+
+def test_diff_is_the_run_against_each_earlier_year_with_its_sign() -> None:
+    diffs = diffs_of_the_week(
+        week_stored(2026, *[80] * 7),
+        week_stored(2025, *[100] * 7),
+        week_stored(2024, *[40] * 7),
+        week_stored(2023, *[80] * 7),
+    )
+
+    # the row of the run has no deviation from itself
+    assert diffs == (None, "-20 %", "+100 %", "0 %")
+
+
+def test_diff_is_rounded_half_up() -> None:
+    higher = diffs_of_the_week(week_stored(2026, *[41] * 7), week_stored(2025, *[40] * 7))
+    lower = diffs_of_the_week(week_stored(2026, *[39] * 7), week_stored(2025, *[40] * 7))
+
+    assert higher == (None, "+3 %")
+    assert lower == (None, "-2 %")
+
+
+def test_diff_is_missing_without_a_mean_on_one_side_or_from_a_mean_of_0() -> None:
+    no_value_now = diffs_of_the_week(week_stored(2025, *[100] * 7))
+    zero_before = diffs_of_the_week(week_stored(2026, *[5] * 7), week_stored(2025, *[0] * 7))
+
+    assert no_value_now == (None, None)
+    assert zero_before == (None, None)
+
+
+def test_the_tables_that_compare_have_one_diff_per_period_and_the_years_have_none() -> None:
+    found = sections_of(fill(D(2024, 1, 1), D(2026, 11, 22)), D(2026, 11, 23))
+
+    for section in found[:-1]:
+        assert section.diffs is not None
+        assert len(section.diffs) == len(section.periods) == 3
+    assert found[-1].key == "years"
+    assert found[-1].diffs is None
+
+
+def test_without_an_earlier_year_the_only_row_has_no_diff() -> None:
+    found = sections_of(fill(D(2026, 1, 1), D(2026, 11, 22)), D(2026, 11, 23))
+
+    assert [section.diffs for section in found] == [(None,)] * 4 + [None]
+    assert report_sections.LEGEND_DIFF in report_sections.legend(found)
+
+
+def test_legend_says_why_years_are_left_out_only_if_a_table_leaves_some_out() -> None:
+    all_shown = sections_of(fill(D(2021, 1, 1), D(2026, 11, 22)), D(2026, 11, 23))
+    # 2025 has too few values for every table, so no year is shown and no number of years named
+    too_few = sections_of(
+        {**fill(D(2025, 6, 1), D(2025, 6, 10)), **fill(D(2026, 1, 1), D(2026, 11, 22))},
+        D(2026, 11, 23),
+    )
+
+    for found in (all_shown, too_few):
+        assert [section.omitted for section in found] == [0] * len(found)
+        assert not any("not shown" in line for line in report_sections.legend(found))
