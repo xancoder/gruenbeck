@@ -239,11 +239,20 @@ def analyse(argv: Sequence[str] | None = None) -> int:
     )
     configuration.add_config_file_option(parser)
     version.add_version_option(parser)
+    chart = parser.add_mutually_exclusive_group()
+    chart.add_argument(
+        "--chart",
+        type=pathlib.Path,
+        metavar="FILE",
+        help="write the chart as PNG into this file instead of showing it (needs no display;"
+        " the folder must exist)",
+    )
+    chart.add_argument("--no-chart", action="store_true", help="print the table only")
     args = parser.parse_args(argv)
 
     with messages.log_to_stderr(parser.prog):
         try:
-            analysis.main(args.config_file)
+            analysis.main(args.config_file, chart_file=args.chart, show_chart=not args.no_chart)
         except FileNotFoundError:
             messages.print_error(
                 parser.prog, configuration.missing_config_file_text(args.config_file)

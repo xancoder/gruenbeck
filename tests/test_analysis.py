@@ -9,6 +9,7 @@ simulated in-process, so that test runs in both environments.
 import builtins
 import collections.abc
 import pathlib
+import re
 import subprocess
 import sys
 import types
@@ -35,7 +36,17 @@ def test_help_works_without_the_analysis_extra(tmp_path: pathlib.Path) -> None:
     assert result.returncode == 0
     assert result.stdout.startswith("usage: gruenbeck-analyse ")
     assert "--config-file" in result.stdout
+    assert "--chart FILE" in result.stdout
+    assert "--no-chart" in result.stdout
     assert "monthly statistics of the collected water consumption" in result.stdout
+
+
+def test_chart_and_no_chart_exclude_each_other(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as excinfo:
+        cli.analyse(["--chart", "c.png", "--no-chart"])
+
+    assert excinfo.value.code == 2
+    assert "not allowed with argument" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(
@@ -131,7 +142,7 @@ def test_command_passes_the_config_file_to_the_analysis(
     monkeypatch: pytest.MonkeyPatch, argv: typing.Any, config_file: str
 ) -> None:
     calls: list[str] = []
-    monkeypatch.setattr(analysis, "main", calls.append)
+    monkeypatch.setattr(analysis, "main", lambda config_file, **options: calls.append(config_file))
 
     cli.analyse(argv)
 
@@ -206,16 +217,16 @@ def test_output_and_lines_of_two_years(
 
     assert capsys.readouterr().out.splitlines() == [
         f"data folder: {data_folder}",
-        "year month mean min max std sum  ",
-        "2025    11  100 100 100 nan   100",
-        "2025    12   51  33  70  19   153",
-        "2025     -   63  33 100  29   253",
+        "year month mean  min  max  std    sum",
+        "2025    11  100  100  100  nan    100",
+        "2025    12   51   33   70   19    153",
+        "2025     -   63   33  100   29    253",
         "",
-        "year month mean min max std sum  ",
-        "2026     1  105  90 120  21   210",
-        "2026     2  200 200 200 nan   200",
-        "2026     3   11  10  12   1    33",
-        "2026     -   74  10 200  78   443",
+        "year month mean  min  max  std    sum",
+        "2026     1  105   90  120   21    210",
+        "2026     2  200  200  200  nan    200",
+        "2026     3   11   10   12    1     33",
+        "2026     -   74   10  200   78    443",
         "",
     ]
     assert plots == [
@@ -258,3 +269,119 @@ def test_analysis_needs_no_smtp_password(
 
     assert plots == [([1], [5.0], "2026")]
     assert capsys.readouterr().out.startswith("data folder: ")
+
+
+def test_headline_and_rows_of_the_table_are_aligned() -> None:
+    # four digits per value and five for a sum, as large as a day and a year get
+    large = analysis.Statistics(9999, 1000, 9999, 4000, 99999)
+    small = analysis.Statistics(1, 0, 2, float("nan"), 3)
+    months = [analysis.MonthStatistics(2026, 1, large), analysis.MonthStatistics(2026, 12, small)]
+
+    lines = analysis.format_year(analysis.YearStatistics("2026", months, large))[:-1]
+
+    ends = [[match.end() for match in re.finditer(r"\S+", line)] for line in lines]
+    assert len(ends[0]) == len(analysis.HEADLINE_COLUMNS)
+    assert ends == [ends[0]] * len(lines)
+    # a blank is left between the columns
+    assert [len(line.split()) for line in lines] == [len(analysis.HEADLINE_COLUMNS)] * len(lines)
+
+
+@pytest.mark.parametrize("error", [FileNotFoundError, PermissionError])
+def test_a_chart_that_cannot_be_written_is_an_analysis_error(
+    tmp_path: pathlib.Path, error: type[OSError]
+) -> None:
+    closed: list[bool] = []
+
+    def refuse(path: pathlib.Path, format: str) -> None:  # noqa: A002
+        raise error("refused")
+
+    plt = types.ModuleType("plt")
+    plt.savefig = refuse  # type: ignore[attr-defined]
+    plt.close = lambda: closed.append(True)  # type: ignore[attr-defined]
+
+    with pytest.raises(analysis.AnalysisError) as excinfo:
+        analysis.save_chart(plt, tmp_path / "c.png")
+
+    assert str(excinfo.value) == f"cannot write the chart {tmp_path / 'c.png'}: refused"
+    assert closed == [True]
+
+
+@pytest.fixture
+def one_year(
+    monkeypatch: pytest.MonkeyPatch,
+    config_data: dict[str, typing.Any],
+    write_config: collections.abc.Callable[..., pathlib.Path],
+    tmp_path: pathlib.Path,
+) -> str:
+    """
+    the configuration of a data folder with one yearly file, with the real pandas and
+    matplotlib; showing a window fails the test
+    """
+    matplotlib = pytest.importorskip("matplotlib")
+    pytest.importorskip("pandas")
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    def window() -> typing.NoReturn:
+        raise AssertionError("no window must be opened")
+
+    monkeypatch.setattr(plt, "show", window)
+    prefix = config_data["dataFile"]["prefix"]
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / f"{prefix}_2026.csv").write_text(
+        "date,value\n2026-01-01,100\n2026-01-02,90\n2026-02-01,200\n"
+    )
+    return str(write_config(config_data))
+
+
+@pytest.mark.parametrize("name", ["chart.png", "chart"])
+def test_chart_is_written_into_the_file_as_png(
+    one_year: str, tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str], name: str
+) -> None:
+    import matplotlib.pyplot as plt
+
+    chart = tmp_path / name
+
+    assert cli.analyse(["-c", one_year, "--chart", str(chart)]) == 0
+
+    assert chart.read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
+    assert plt.get_fignums() == []  # the figure is closed
+    out = capsys.readouterr().out
+    assert "2026     -  130   90  200   61    390\n" in out
+    assert out.endswith(f"\nchart: {chart}\n")
+
+
+def test_no_chart_prints_the_table_only(
+    one_year: str,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pathlib.Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    def draw(*args: object) -> typing.NoReturn:
+        raise AssertionError("no chart must be drawn")
+
+    monkeypatch.setattr(analysis, "draw_chart", draw)
+    files = sorted(tmp_path.rglob("*"))
+
+    assert cli.analyse(["-c", one_year, "--no-chart"]) == 0
+
+    assert sorted(tmp_path.rglob("*")) == files
+    out = capsys.readouterr().out
+    assert "year month mean  min  max  std    sum\n" in out
+    assert "chart: " not in out
+
+
+def test_missing_folder_of_the_chart_is_not_a_missing_configuration(
+    one_year: str, tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    chart = tmp_path / "missing" / "chart.png"
+
+    assert cli.analyse(["-c", one_year, "--chart", str(chart)]) == 1
+
+    captured = capsys.readouterr()
+    assert captured.err == (
+        f"gruenbeck-analyse: cannot write the chart {chart}: [Errno 2] No such file or"
+        f" directory: '{chart}'\n"
+    )
+    assert "2026     -  130" in captured.out  # the table is printed before
+    assert not chart.parent.exists()

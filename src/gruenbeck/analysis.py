@@ -2,9 +2,9 @@
 monthly statistics of the collected water consumption (extra "analysis")
 
 For every yearly file it prints the statistics of each month and of the whole year, and it
-plots the mean consumption per month with one line per year. pandas and matplotlib belong to
-the extra "analysis" and ship no type information, so the data frames and the plot module are
-typed as `typing.Any`.
+plots the mean consumption per month with one line per year, in a window or into a PNG file.
+pandas and matplotlib belong to the extra "analysis" and ship no type information, so the data
+frames and the plot module are typed as `typing.Any`.
 """
 
 import dataclasses
@@ -19,8 +19,9 @@ from gruenbeck import errors, storage
 # the statistics of one period, in the order of the columns of the table
 STATISTIC_NAMES = ("mean", "min", "max", "std", "sum")
 HEADLINE_COLUMNS = ("year", "month", *STATISTIC_NAMES)
-HEADLINE_FORMAT = "{:<4} {:<5} {:<4} {:<3} {:<3} {:<3} {:<5}"
-ROW_FORMAT = "{:>4} {:>5} {:>4.0f} {:>3.0f} {:>3.0f} {:>3.0f} {:>5.0f}"
+# the headline is aligned like the numbers below it; four digits per value, six for a sum
+HEADLINE_FORMAT = "{:>4} {:>5} {:>4} {:>4} {:>4} {:>4} {:>6}"
+ROW_FORMAT = "{:>4} {:>5} {:>4.0f} {:>4.0f} {:>4.0f} {:>4.0f} {:>6.0f}"
 # the packages of the extra "analysis"; a missing one ends the command with MISSING_EXTRA_TEXT
 EXTRA_PACKAGES = frozenset({"matplotlib", "pandas"})
 MISSING_EXTRA_TEXT = (
@@ -32,7 +33,10 @@ Frame = typing.Any
 
 
 class AnalysisError(errors.GruenbeckError):
-    """the analysis cannot run: the extra "analysis" is missing, or there is nothing to analyse"""
+    """
+    the analysis cannot do its work: the extra "analysis" is missing, there is nothing to
+    analyse, or the chart cannot be written
+    """
 
 
 @dataclasses.dataclass(frozen=True)
@@ -113,7 +117,7 @@ def format_year(year: YearStatistics) -> list[str]:
 
 
 def draw_chart(plt: types.ModuleType, years: list[YearStatistics]) -> None:
-    """plot the mean per month, one line per year, and show the chart"""
+    """plot the mean per month, one line per year"""
     for year in years:
         plt.plot(
             [m.month for m in year.months],
@@ -125,13 +129,34 @@ def draw_chart(plt: types.ModuleType, years: list[YearStatistics]) -> None:
     plt.ylabel("liters")
     plt.grid(True)
     plt.legend()
-    plt.show()
 
 
-def main(config_file: str | os.PathLike[str]) -> None:
+def save_chart(plt: types.ModuleType, path: pathlib.Path) -> None:
+    """
+    write the drawn chart as PNG, whatever the name of the file ends with
+    :raises AnalysisError: the file cannot be written (e.g. its folder does not exist)
+    """
+    try:
+        plt.savefig(path, format="png")
+    except OSError as err:
+        raise AnalysisError(f"cannot write the chart {path}: {err}") from err
+    finally:
+        plt.close()
+
+
+def main(
+    config_file: str | os.PathLike[str],
+    *,
+    chart_file: pathlib.Path | None = None,
+    show_chart: bool = True,
+) -> None:
     """
     print the statistics of every yearly file and plot the mean per month
-    :raises AnalysisError: the extra "analysis" is not installed, or there is no yearly file
+    :param chart_file: write the chart into this PNG file instead of a window (no display
+        needed)
+    :param show_chart: without chart_file: show the chart in a window
+    :raises AnalysisError: the extra "analysis" is not installed, there is no yearly file,
+        or the chart cannot be written
     :raises FileNotFoundError: the configuration file does not exist
     :raises errors.GruenbeckError: the configuration is invalid
     """
@@ -163,4 +188,11 @@ def main(config_file: str | os.PathLike[str]) -> None:
         print("\n".join(format_year(year)))
         years.append(year)
 
-    draw_chart(plt, years)
+    if chart_file is not None:
+        plt.switch_backend("Agg")  # a file needs no window and no display
+        draw_chart(plt, years)
+        save_chart(plt, chart_file)
+        print(f"chart: {chart_file}")
+    elif show_chart:
+        draw_chart(plt, years)
+        plt.show()

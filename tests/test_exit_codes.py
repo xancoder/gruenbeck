@@ -577,7 +577,7 @@ def test_errors_of_the_package_have_a_common_base_class() -> None:
 def test_analyse_exits_with_1_and_the_message(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], error: Exception
 ) -> None:
-    def fail(config_file: object) -> typing.NoReturn:
+    def fail(config_file: object, **options: object) -> typing.NoReturn:
         raise error
 
     monkeypatch.setattr(analysis, "main", fail)
@@ -590,7 +590,7 @@ def test_analyse_exits_with_1_and_the_message(
 def test_analyse_names_a_missing_configuration_file(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    def fail(config_file: object) -> typing.NoReturn:
+    def fail(config_file: object, **options: object) -> typing.NoReturn:
         raise FileNotFoundError(2, "No such file or directory", "c.json")
 
     monkeypatch.setattr(analysis, "main", fail)
@@ -606,7 +606,7 @@ def test_analyse_names_a_missing_configuration_file(
 def test_analyse_names_the_command_in_a_warning_of_a_module(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    def warn(config_file: object) -> None:
+    def warn(config_file: object, **options: object) -> None:
         logging.getLogger("gruenbeck.config").warning("unknown config parameter 'x' is ignored")
 
     monkeypatch.setattr(analysis, "main", warn)
@@ -619,7 +619,7 @@ def test_analyse_names_the_command_in_a_warning_of_a_module(
 
 
 def test_analyse_exits_with_0(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(analysis, "main", lambda config_file: None)
+    monkeypatch.setattr(analysis, "main", lambda config_file, **options: None)
 
     assert cli.analyse([]) == 0
 

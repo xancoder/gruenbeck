@@ -322,6 +322,19 @@ Warnings (e.g. of the statistics) go to stderr as `gruenbeck-preview-mail: warni
 uv run --extra analysis gruenbeck-analyse
 ```
 
+The table has a row per month and one for the whole year (`-` instead of the month), with `mean`, `min`, `max` and `std` of the liters per day and their `sum`. These figures are calculated from the stored values only, without the interpolation of the [data mail](#data-mail), so the two can differ.
+
+The chart opens in a window after the table. Without a display, for example over SSH on the Raspberry Pi, no window appears, so write it into a file or leave it out:
+
+| option | effect |
+|--------|--------|
+| `--chart FILE` | write the chart as PNG into `FILE` instead of showing it; needs no display. The folder of the file must exist, else the command ends with exit code `1` after the table |
+| `--no-chart` | print the table only |
+
+```shell script
+uv run --extra analysis gruenbeck-analyse --chart ./log/consumption.png
+```
+
 Without the extra it ends with exit code `1` and the message `gruenbeck-analyse: the extra 'analysis' is not installed (needs matplotlib and pandas): uv sync --extra analysis`.
 
 ## Scheduling

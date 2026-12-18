@@ -269,7 +269,7 @@ def test_collect_uses_the_variable_as_config_file(
 
 def test_analyse_uses_the_variable_as_config_file(monkeypatch: pytest.MonkeyPatch) -> None:
     files: list[str] = []
-    monkeypatch.setattr(analysis, "main", files.append)
+    monkeypatch.setattr(analysis, "main", lambda config_file, **options: files.append(config_file))
     monkeypatch.setenv("GRUENBECK_CONFIG", "/etc/gruenbeck/config.json")
 
     assert cli.analyse([]) == 0
